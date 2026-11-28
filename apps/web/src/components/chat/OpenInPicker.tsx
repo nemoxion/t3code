@@ -1,3 +1,8 @@
+import { useAtomValue } from "@effect/atom-react";
+import * as Schema from "effect/Schema";
+import { serverEnvironment } from "../../state/server";
+import { useLocalStorage } from "../../hooks/useLocalStorage";
+import { browserEditorUrl } from "../../browserEditor";
 import { ThreadDetailsControl } from "./ThreadDetailsControl";
 import {
   AuthOrchestrationOperateScope,
@@ -227,6 +232,26 @@ export const OpenInPicker = memo(function OpenInPicker({
   displayMode?: "toolbar" | "panel";
   revealFileManager?: boolean;
 }) {
+  const serverConfig = useAtomValue(serverEnvironment.configValueAtom(environmentId));
+  const webEditorUrl = browserEditorUrl({
+    baseUrl: import.meta.env.VITE_BROWSER_EDITOR_URL,
+    configuredHostname: import.meta.env.VITE_BROWSER_EDITOR_HOSTNAME,
+    hostname: serverConfig?.hostname,
+    path: openInCwd,
+    isFile: openInCwdIsFile,
+  });
+  const webEditorLabel = import.meta.env.VITE_BROWSER_EDITOR_LABEL || "OpenVSCode";
+  const [preferWebEditor, setPreferWebEditor] = useLocalStorage(
+    `t3code:browser-editor:${environmentId}`,
+    true,
+    Schema.Boolean,
+  );
+  const webEditorSelected = webEditorUrl !== null && preferWebEditor;
+  const openWebEditor = () => {
+    if (!webEditorUrl) return false;
+    window.open(webEditorUrl, "_blank", "noopener,noreferrer");
+    return true;
+  };
   const isPanel = displayMode === "panel";
   const ActionGroup = isPanel ? "div" : Group;
   const panelAnchorRef = useRef<HTMLDivElement | null>(null);
@@ -235,7 +260,7 @@ export const OpenInPicker = memo(function OpenInPicker({
   const canOperateHost = useEnvironmentScope(environmentId, AuthOrchestrationOperateScope);
   const isHostEditorDenied = remote.mode === "local-exec" && !canOperateHost;
   const canOpenEditor = remote.mode !== "remote-unavailable" && !isHostEditorDenied;
-  const [menuOpen, setMenuOpen] = useComposerMenuState(isHostEditorDenied);
+  const [menuOpen, setMenuOpen] = useComposerMenuState(isHostEditorDenied && !webEditorUrl);
   const remoteCapableEditors = useRemoteCapableEditors();
   const [remoteHintSeen, markRemoteHintSeen] = useRemoteOpenHint();
   const environmentLabel = useEnvironment(environmentId)?.label ?? "this machine";
@@ -244,6 +269,7 @@ export const OpenInPicker = memo(function OpenInPicker({
   const [preferredEditor, setPreferredEditor] = usePreferredEditor(effectiveEditors);
 
   const openInEditor = async (editorId: EditorId | null): Promise<boolean> => {
+    if (editorId === null && webEditorSelected) return openWebEditor();
     if (!openInCwd) return false;
     const editor = editorId ?? preferredEditor;
     if (!editor) return false;
@@ -284,7 +310,10 @@ export const OpenInPicker = memo(function OpenInPicker({
 
   const backgroundThread = use(BackgroundThreadContext);
   const options = resolveOpenInOptions(navigator.platform, effectiveEditors);
-  const primaryOption = options.find(({ value }) => value === preferredEditor) ?? null;
+  const primaryOption = webEditorSelected
+    ? { label: webEditorLabel, Icon: VisualStudioCode, kind: "brand" as const }
+    : (options.find(({ value }) => value === preferredEditor) ?? null);
+  const canOpenSelectedEditor = webEditorSelected || canOpenEditor;
   const primaryLabel = isPanel ? `Open in ${primaryOption?.label ?? "editor"}` : "Open";
 
   const unavailableReason =
@@ -296,13 +325,25 @@ export const OpenInPicker = memo(function OpenInPicker({
 
   const editorItems = (
     <>
+      {webEditorUrl && (
+        <MenuItem
+          density={presentation === "menu" ? "touch" : "default"}
+          onClick={() => {
+            setPreferWebEditor(true);
+            if (presentation === "menu") openWebEditor();
+          }}
+        >
+          <VisualStudioCode aria-hidden="true" className="text-foreground" />
+          <MenuItemLabel>{webEditorLabel}</MenuItemLabel>
+        </MenuItem>
+      )}
       {unavailableReason !== null ? (
         <MenuItem density={presentation === "menu" ? "touch" : "default"} disabled>
           {unavailableReason}
         </MenuItem>
       ) : (
         <>
-          {options.length === 0 && (
+          {options.length === 0 && !webEditorUrl && (
             <MenuItem density={presentation === "menu" ? "touch" : "default"} disabled>
               No installed editors found
             </MenuItem>
@@ -314,8 +355,10 @@ export const OpenInPicker = memo(function OpenInPicker({
               key={value}
               onClick={() => {
                 if (presentation === "menu") {
+                  setPreferWebEditor(false);
                   void openInEditor(value);
                 } else {
+                  setPreferWebEditor(false);
                   setPreferredEditor(value);
                 }
               }}
@@ -343,8 +386,8 @@ export const OpenInPicker = memo(function OpenInPicker({
           <MenuItem
             density={presentation === "menu" ? "touch" : "default"}
 
-            disabled={!openInCwd || !canOpenEditor}
-            onClick={() => openInEditor(preferredEditor)}
+            disabled={!openInCwd || !canOpenSelectedEditor}
+            onClick={() => openInEditor(webEditorSelected ? null : preferredEditor)}
           >
             <primaryOption.Icon className={cn("size-4", getOpenInIconClass(primaryOption.kind))} />
             <MenuItemLabel>Open in {primaryOption.label}</MenuItemLabel>
@@ -354,7 +397,7 @@ export const OpenInPicker = memo(function OpenInPicker({
           </MenuItem>
         )}
         <MenuSub>
-          <MenuSubTrigger density="touch" disabled={isHostEditorDenied}>
+          <MenuSubTrigger density="touch" disabled={isHostEditorDenied && !webEditorUrl}>
             <SquareArrowOutUpRightIcon className="size-4" />
             <MenuItemLabel>Open in…</MenuItemLabel>
           </MenuSubTrigger>
@@ -374,12 +417,12 @@ export const OpenInPicker = memo(function OpenInPicker({
       variant={isPanel ? "ghost" : "outline"}
       part="primary"
       panel={isPanel}
-      disabled={!preferredEditor || !openInCwd || !canOpenEditor}
+      disabled={!primaryOption || !openInCwd || !canOpenSelectedEditor}
       {...(enableShortcut && !backgroundThread ? { [OPEN_FAVORITE_EDITOR_ATTRIBUTE]: "" } : {})}
       onClick={() => {
-        if (!preferredEditor) return;
-        const label = editorLabelForPlatform(preferredEditor, navigator.platform);
-        void openInEditor(preferredEditor).then((opened) => {
+        if (!primaryOption) return;
+        const label = primaryOption.label;
+        void openInEditor(webEditorSelected ? null : preferredEditor).then((opened) => {
           if (opened) announce(`Opened in ${label}`);
         });
       }}
@@ -430,7 +473,7 @@ export const OpenInPicker = memo(function OpenInPicker({
           <TooltipTrigger
             render={
               <MenuTrigger
-                disabled={isHostEditorDenied}
+                disabled={isHostEditorDenied && !webEditorUrl}
                 render={
                   <ThreadDetailsControl
                     aria-label="Choose editor"

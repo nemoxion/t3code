@@ -1,7 +1,11 @@
+import * as PdfComments from "./workspace/PdfComments.ts";
+import * as PdfCopies from "./workspace/PdfCopies.ts";
 import * as Mime from "effect/http/Mime";
 import {
   AuthOrchestrationOperateScope,
   AuthOrchestrationReadScope,
+  AuthFilesystemReadScope,
+  AuthFilesystemWriteScope,
   EnvironmentHttpApi,
 } from "@t3tools/contracts";
 import { isDevProxiedPath } from "@t3tools/shared/devProxy";
@@ -29,6 +33,7 @@ import * as HttpApiBuilder from "effect/http-api/HttpApiBuilder";
 import { OtlpTracer, OtlpSerialization } from "effect/observability";
 
 import * as ServerConfig from "./config.ts";
+import { inverseSearch } from "./synctex.ts";
 import { ASSET_ROUTE_PREFIX, readMcpAppHtml, resolveAsset } from "./assets/AssetAccess.ts";
 import { sourceControlMediaResponse } from "./assets/sourceControlMediaResponse.ts";
 import { statMediaFile, streamMediaFile, type OpenMediaFile } from "./assets/MediaFile.ts";
@@ -301,7 +306,11 @@ function resolveDevRedirectUrl(devUrl: URL, requestUrl: URL): string {
 const authenticateRawRouteWithScope =
   /* Request instrumentation already owns the span; keep this helper in that context. */
   Effect.fnUntraced(function* (
-    scope: typeof AuthOrchestrationReadScope | typeof AuthOrchestrationOperateScope,
+    scope:
+      | typeof AuthOrchestrationReadScope
+      | typeof AuthOrchestrationOperateScope
+      | typeof AuthFilesystemReadScope
+      | typeof AuthFilesystemWriteScope,
   ) {
     const request = yield* HttpServerRequest.HttpServerRequest;
     const serverAuth = yield* EnvironmentAuth.EnvironmentAuth;
@@ -334,6 +343,116 @@ export const layerServerEnvironmentHttpApi = HttpApiBuilder.group(
       }, traceRelayRequest),
     );
   }),
+);
+
+const SynctexRequest = Schema.Struct({
+  assetUrl: Schema.String,
+  page: Schema.Number,
+  fx: Schema.Number,
+  fy: Schema.Number,
+});
+const decodeSynctexRequest = Schema.decodeUnknownEffect(SynctexRequest);
+
+export const layerSynctexRoute = HttpRouter.add(
+  "POST",
+  "/api/synctex/inverse",
+  Effect.gen(function* () {
+    yield* authenticateRawRouteWithScope(AuthFilesystemReadScope);
+    const request = yield* HttpServerRequest.HttpServerRequest;
+    const decoded = yield* decodeSynctexRequest(yield* request.json).pipe(Effect.option);
+    if (Option.isNone(decoded))
+      return HttpServerResponse.text("Invalid SyncTeX coordinates.", { status: 400 });
+    const input = decoded.value;
+    if (
+      !Number.isSafeInteger(input.page) ||
+      input.page < 1 ||
+      input.page > 100_000 ||
+      ![input.fx, input.fy].every((v) => Number.isFinite(v) && v >= 0 && v <= 1)
+    )
+      return HttpServerResponse.text("Invalid SyncTeX coordinates.", { status: 400 });
+    const url = URL.parse(input.assetUrl, "http://local");
+    if (!url?.pathname.startsWith(`${ASSET_ROUTE_PREFIX}/`))
+      return HttpServerResponse.text("A signed PDF asset is required.", { status: 400 });
+    const suffix = url.pathname.slice(ASSET_ROUTE_PREFIX.length + 1);
+    const slash = suffix.indexOf("/");
+    const asset =
+      slash > 0 ? yield* resolveAsset(suffix.slice(0, slash), suffix.slice(slash + 1)) : null;
+    if (!asset || asset.kind !== "file" || !asset.path.toLowerCase().endsWith(".pdf"))
+      return HttpServerResponse.text("PDF link expired or unavailable.", { status: 404 });
+    return yield* inverseSearch({
+      pdf: asset.path,
+      page: input.page,
+      fx: input.fx,
+      fy: input.fy,
+    }).pipe(
+      Effect.flatMap((result) => HttpServerResponse.json(result)),
+      Effect.catchTags({
+        SynctexError: (error) =>
+          Effect.succeed(HttpServerResponse.text(error.message, { status: 422 })),
+      }),
+    );
+  }).pipe(
+    Effect.catchTags({
+      EnvironmentAuthInvalidError: HttpServerRespondable.toResponse,
+      EnvironmentInternalError: HttpServerRespondable.toResponse,
+      EnvironmentScopeRequiredError: HttpServerRespondable.toResponse,
+    }),
+  ),
+);
+
+export const layerPdfCopyRoute = HttpRouter.add(
+  "POST",
+  "/api/pdfcraft/save",
+  Effect.gen(function* () {
+    yield* authenticateRawRouteWithScope(AuthFilesystemWriteScope);
+    const request = yield* HttpServerRequest.HttpServerRequest;
+    const assetUrl = URL.parse(request.url, "http://local")?.searchParams.get("assetUrl");
+    if (!assetUrl)
+      return HttpServerResponse.text("A signed PDF asset is required.", { status: 400 });
+    const url = URL.parse(assetUrl, "http://local");
+    if (!url?.pathname.startsWith(`${ASSET_ROUTE_PREFIX}/`))
+      return HttpServerResponse.text("A signed PDF asset is required.", { status: 400 });
+    const suffix = url.pathname.slice(ASSET_ROUTE_PREFIX.length + 1);
+    const slash = suffix.indexOf("/");
+    const asset =
+      slash > 0 ? yield* resolveAsset(suffix.slice(0, slash), suffix.slice(slash + 1)) : null;
+    if (!asset || asset.kind !== "file" || !asset.path.toLowerCase().endsWith(".pdf"))
+      return HttpServerResponse.text("PDF link expired or unavailable.", { status: 404 });
+    const bytes = yield* request.arrayBuffer.pipe(
+      Effect.provideService(HttpServerRequest.MaxBodySize, ByteSize.bytes(PdfCopies.MAX_PDF_BYTES)),
+      Effect.option,
+    );
+    if (Option.isNone(bytes))
+      return HttpServerResponse.text("Could not read PDF (maximum 50 MiB).", { status: 413 });
+    const copies = yield* PdfCopies.PdfCopies;
+    return yield* copies.save(asset.path, new Uint8Array(bytes.value)).pipe(
+      Effect.flatMap((result) =>
+        Effect.gen(function* () {
+          if (URL.parse(request.url, "http://local")?.searchParams.get("comments") !== "1")
+            return yield* HttpServerResponse.json(result);
+          const reader = yield* PdfComments.PdfComments;
+          const comments = yield* reader.read(result.path).pipe(Effect.result);
+          return yield* HttpServerResponse.json({
+            ...result,
+            originalPath: asset.path,
+            ...(comments._tag === "Success"
+              ? { comments: comments.success }
+              : { commentsError: comments.failure.message }),
+          });
+        }),
+      ),
+      Effect.catchTags({
+        PdfCopyError: (error) =>
+          Effect.succeed(HttpServerResponse.text(error.message, { status: 422 })),
+      }),
+    );
+  }).pipe(
+    Effect.catchTags({
+      EnvironmentAuthInvalidError: HttpServerRespondable.toResponse,
+      EnvironmentInternalError: HttpServerRespondable.toResponse,
+      EnvironmentScopeRequiredError: HttpServerRespondable.toResponse,
+    }),
+  ),
 );
 
 class DecodeOtlpTraceRecordsError extends Schema.TaggedError<DecodeOtlpTraceRecordsError>()(

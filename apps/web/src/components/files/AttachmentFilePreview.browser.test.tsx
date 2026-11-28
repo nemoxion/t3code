@@ -1,5 +1,5 @@
 import DocumentPages, { sanitizeDocumentHtml } from "./DocumentPages";
-import { act, render, stubGlobal, type Screen } from "../../../test/render";
+import { act, fakeTimers, render, stubGlobal, type Screen } from "../../../test/render";
 import { EnvironmentId, ThreadId } from "@t3tools/contracts";
 import { describe, expect, it, vi } from "vite-plus/test";
 import { page, userEvent } from "vite-plus/test/browser";
@@ -1486,6 +1486,31 @@ it("toggles a Mermaid attachment between diagram and source through the lazy pre
     expect(screen.container.querySelector("[data-markdown-mermaid] svg path")).not.toBeNull(),
   );
   expect(screen.container.querySelector('[role="alert"]')).toBeNull();
+});
+
+it("checks an open workspace PDF for external changes without an agent turn", async () => {
+  assetUrlState.mockReturnValue({ _tag: "Loading" });
+  refresh.mockReset();
+  refresh.mockResolvedValue(null);
+  const { WorkspaceBrowserPreview } = await import("./FilePreviewPanel");
+  using _timers = fakeTimers({ now: 1_000_000 });
+  await using _screen = await render(
+    <WorkspaceBrowserPreview
+      environmentId={EnvironmentId.make("test")}
+      threadRef={{
+        environmentId: EnvironmentId.make("test"),
+        threadId: ThreadId.make("external-pdf"),
+      }}
+      draft={false}
+      workspaceRoot="/repo"
+      absolutePath="/repo/external.pdf"
+      title="External PDF"
+      workspaceMutationId={null}
+    />,
+  );
+  expect(refresh).not.toHaveBeenCalled();
+  await act(() => vi.advanceTimersByTime(10_000));
+  expect(refresh).toHaveBeenCalledTimes(1);
 });
 
 it("keeps a workspace PDF open across URL renewals and reloads it when the file changes", async () => {

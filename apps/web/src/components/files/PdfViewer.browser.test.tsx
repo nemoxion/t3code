@@ -43,6 +43,7 @@ vi.mock(import("./pdfDocument"), async (importOriginal) => {
 });
 
 import PdfViewer from "./PdfViewer";
+import { BrowserDocumentFrame } from "./BrowserDocumentFrame";
 
 // Page 1 is a short banner whose title is drawn in two runs with a font change, so pdf.js
 // splits it into two text spans. Page 2 is a letter page rotated a quarter turn.
@@ -174,11 +175,18 @@ it("jumps to the first hit while still counting and keeps later manual navigatio
   }
 });
 
-it("restores page, within-page offset and zoom after a remount", async () => {
+it("restores page, within-page offset and zoom after a document revision", async () => {
+  using _nativePdf = vi.spyOn(navigator, "pdfViewerEnabled", "get").mockReturnValue(false);
   const url = URL.createObjectURL(testPdf());
   const viewer = (mount: number, positionKey: string) => (
     <div className="flex h-[300px] w-[320px]">
-      <PdfViewer key={mount} src={url} title="Restored PDF" positionKey={positionKey} />
+      <BrowserDocumentFrame
+        src={url}
+        title="Restored PDF"
+        pdf
+        documentKey={`${positionKey}:${mount}`}
+        documentId={positionKey}
+      />
     </div>
   );
   try {

@@ -58,7 +58,9 @@ import {
 
 import { isBrowserPreviewFile, openFileInPreview } from "~/browser/openFileInPreview";
 import { useAssetUrlRefresh, useAssetUrlState } from "~/assets/assetUrls";
+import { LIVE_REFRESH_MIN_INTERVAL_MS, useLiveRefresh } from "~/hooks/useLiveRefresh";
 import { OpenInPicker } from "~/components/chat/OpenInPicker";
+import { PdfViewerToggle, PdfViewerSelectionProvider } from "./PdfViewerToggle";
 import { MediaVideoPlayer } from "~/components/media/MediaVideoPlayer";
 import { MediaActions, type MediaActionSource } from "~/components/media/MediaActions";
 import { useRemoteOpenState } from "~/remoteOpen";
@@ -253,6 +255,12 @@ export function WorkspaceBrowserPreview(props: {
   // Each workspace mutation re-mints the URL: a file outside the workspace is signed by its
   // inode, which an atomic replace changes.
   const assetUrl = useAssetUrlState(props.environmentId, resource, props.workspaceMutationId);
+  const refreshAssetUrl = useAssetUrlRefresh(props.environmentId, resource);
+  useLiveRefresh(() => void refreshAssetUrl().catch(() => undefined), {
+    enabled: pdf,
+    key: `pdf:${props.environmentId}:${props.absolutePath}`,
+    intervalMs: LIVE_REFRESH_MIN_INTERVAL_MS,
+  });
   // The HTML frame keeps its first URL per key, so the key moves only once the re-minted URL arrives.
   const [settledMutationId, setSettledMutationId] = useState(props.workspaceMutationId);
   if (
@@ -291,6 +299,7 @@ export function WorkspaceBrowserPreview(props: {
       src={`${assetUrl.url}${revisionSuffix}`}
       documentKey={`${props.environmentId}:${resource._tag}:${props.threadRef.threadId}:${props.absolutePath}:${revision}`}
       documentId={`${props.environmentId}:${resource._tag}:${props.threadRef.threadId}:${props.absolutePath}`}
+      threadRef={props.threadRef}
       title={props.title}
       pdf={pdf}
     />
@@ -1154,7 +1163,15 @@ function initialExplorerOpen(): boolean {
   }
 }
 
-export default function FilePreviewPanel({
+export default function FilePreviewPanel(props: FilePreviewPanelProps) {
+  return (
+    <PdfViewerSelectionProvider>
+      <FilePreviewPanelContent {...props} />
+    </PdfViewerSelectionProvider>
+  );
+}
+
+function FilePreviewPanelContent({
   environmentId,
   cwd,
   projectName,
@@ -1503,6 +1520,9 @@ export default function FilePreviewPanel({
               compact
               revealFileManager={revealsInFileManager}
             />
+          ) : null}
+          {isPdf || (attachment !== undefined && isPdfPreviewFile(attachment.name)) ? (
+            <PdfViewerToggle />
           ) : null}
           {canToggleRendered && renderedMode ? (
             <FileSurfaceAction

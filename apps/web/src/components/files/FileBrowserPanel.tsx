@@ -1,3 +1,4 @@
+import { useWorkspaceFileSaved } from "./workspaceFileSaved";
 import { RefreshIcon } from "~/components/ui/refresh-icon";
 import type {
   ContextMenuItem as TreeContextMenuItem,
@@ -417,6 +418,10 @@ export default function FileBrowserPanel({
     if (query.trim()) pathSearch.refresh();
     onRefreshSelectedFile?.();
   };
+  useWorkspaceFileSaved(environmentId, cwd, () => {
+    refresh();
+    if (query.trim()) pathSearch.refresh();
+  });
   useWorkspaceMutationRefresh({
     mutationId: workspaceMutationId,
     refresh: () => {

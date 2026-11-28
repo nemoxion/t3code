@@ -8,6 +8,7 @@ import { act, fakeTimers, render as renderUi } from "../../../test/render";
 import type { RemoteOpenState } from "../../remoteOpen";
 
 const state = vi.hoisted(() => ({
+  hostname: undefined as string | undefined,
   allowed: new Set<string>(),
   remote: { mode: "local-exec" } as RemoteOpenState,
   clientEditors: ["vscode"] as readonly EditorId[],
@@ -17,6 +18,19 @@ const state = vi.hoisted(() => ({
   markHintSeen: vi.fn(),
   listeners: new Set<() => void>(),
 }));
+
+vi.mock(import("../../state/server"), async (importOriginal) => {
+  const actual = await importOriginal();
+  const { Atom } = await import("effect/reactivity");
+  return {
+    ...actual,
+    serverEnvironment: {
+      ...actual.serverEnvironment,
+      configValueAtom: (() =>
+        Atom.make(state.hostname ? { hostname: state.hostname } : null)) as never,
+    },
+  };
+});
 
 vi.mock(import("../../state/session"), async (importOriginal) => {
   const { useSyncExternalStore } = await import("react");
@@ -76,6 +90,7 @@ const selected = EnvironmentId.make("selected");
 const editors: readonly EditorId[] = ["vscode"];
 
 async function setup() {
+  state.hostname = undefined;
   state.allowed.clear();
   state.remote = { mode: "local-exec" };
   state.clientEditors = editors;
@@ -254,4 +269,26 @@ describe("open in editor announcement", () => {
     await pressOpenFavorite();
     expect(await spoken()).toBe("Opened in VS Code");
   });
+});
+
+it("opens a configured browser editor without an installed CLI or SSH route", async () => {
+  await using test = await setup();
+  vi.stubEnv("VITE_BROWSER_EDITOR_URL", "https://hydra.example/user/me/openvscode/");
+  vi.stubEnv("VITE_BROWSER_EDITOR_HOSTNAME", "hydra");
+  vi.stubEnv("VITE_BROWSER_EDITOR_LABEL", "OpenVSCode (Hydra)");
+  try {
+    state.hostname = "hydra";
+    state.remote = { mode: "remote-unavailable" };
+    using open = vi.spyOn(window, "open").mockReturnValue(null);
+    await test.renderPicker([], true);
+    await test.click(test.byLabel("Open in OpenVSCode (Hydra)"));
+    expect(open).toHaveBeenCalledWith(
+      expect.stringContaining("https://hydra.example/user/me/openvscode/?folder="),
+      "_blank",
+      "noopener,noreferrer",
+    );
+    expect(state.run).not.toHaveBeenCalled();
+  } finally {
+    vi.unstubAllEnvs();
+  }
 });

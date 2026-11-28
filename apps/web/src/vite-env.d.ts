@@ -3,6 +3,9 @@
 import type { DesktopBridge, ThreadId } from "@t3tools/contracts";
 
 interface ImportMetaEnv {
+  readonly VITE_BROWSER_EDITOR_URL?: string;
+  readonly VITE_BROWSER_EDITOR_HOSTNAME?: string;
+  readonly VITE_BROWSER_EDITOR_LABEL?: string;
   readonly VITE_HTTP_URL: string;
   readonly VITE_WS_URL: string;
   readonly VITE_HOSTED_APP_URL: string;
