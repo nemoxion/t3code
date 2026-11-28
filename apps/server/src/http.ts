@@ -4,6 +4,7 @@ import * as Mime from "effect/http/Mime";
 import {
   AuthOrchestrationOperateScope,
   AuthOrchestrationReadScope,
+  AuthSettingsWriteScope,
   AuthFilesystemReadScope,
   AuthFilesystemWriteScope,
   EnvironmentHttpApi,
@@ -34,6 +35,13 @@ import { OtlpTracer, OtlpSerialization } from "effect/observability";
 
 import * as ServerConfig from "./config.ts";
 import { inverseSearch } from "./synctex.ts";
+import {
+  controlDashboard,
+  DashboardAction,
+  DashboardDraft,
+  listDashboards,
+  saveDashboards,
+} from "./dashboards.ts";
 import { ASSET_ROUTE_PREFIX, readMcpAppHtml, resolveAsset } from "./assets/AssetAccess.ts";
 import { sourceControlMediaResponse } from "./assets/sourceControlMediaResponse.ts";
 import { statMediaFile, streamMediaFile, type OpenMediaFile } from "./assets/MediaFile.ts";
@@ -309,6 +317,7 @@ const authenticateRawRouteWithScope =
     scope:
       | typeof AuthOrchestrationReadScope
       | typeof AuthOrchestrationOperateScope
+      | typeof AuthSettingsWriteScope
       | typeof AuthFilesystemReadScope
       | typeof AuthFilesystemWriteScope,
   ) {
@@ -352,6 +361,79 @@ const SynctexRequest = Schema.Struct({
   fy: Schema.Number,
 });
 const decodeSynctexRequest = Schema.decodeUnknownEffect(SynctexRequest);
+
+export const layerDashboardsRoute = HttpRouter.add(
+  "GET",
+  "/api/dashboards",
+  Effect.gen(function* () {
+    yield* authenticateRawRouteWithScope(AuthOrchestrationReadScope);
+    return yield* HttpServerResponse.json({ dashboards: yield* listDashboards() });
+  }).pipe(
+    Effect.catchTags({
+      EnvironmentAuthInvalidError: HttpServerRespondable.toResponse,
+      EnvironmentInternalError: HttpServerRespondable.toResponse,
+      EnvironmentScopeRequiredError: HttpServerRespondable.toResponse,
+    }),
+  ),
+);
+
+const decodeDashboardsRequest = Schema.decodeUnknownEffect(
+  Schema.Struct({ dashboards: Schema.Array(DashboardDraft) }),
+);
+
+export const layerSaveDashboardsRoute = HttpRouter.add(
+  "PUT",
+  "/api/dashboards",
+  Effect.gen(function* () {
+    yield* authenticateRawRouteWithScope(AuthSettingsWriteScope);
+    const request = yield* HttpServerRequest.HttpServerRequest;
+    const decoded = yield* decodeDashboardsRequest(yield* request.json).pipe(Effect.option);
+    if (Option.isNone(decoded))
+      return HttpServerResponse.text("Invalid dashboard list.", { status: 400 });
+    return yield* saveDashboards(decoded.value.dashboards).pipe(
+      Effect.flatMap((dashboards) => HttpServerResponse.json({ dashboards })),
+      Effect.catchTags({
+        DashboardsError: (error) =>
+          Effect.succeed(HttpServerResponse.text(error.message, { status: 422 })),
+      }),
+    );
+  }).pipe(
+    Effect.catchTags({
+      EnvironmentAuthInvalidError: HttpServerRespondable.toResponse,
+      EnvironmentInternalError: HttpServerRespondable.toResponse,
+      EnvironmentScopeRequiredError: HttpServerRespondable.toResponse,
+    }),
+  ),
+);
+
+const decodeDashboardControl = Schema.decodeUnknownEffect(
+  Schema.Struct({ id: Schema.String, action: DashboardAction }),
+);
+
+export const layerControlDashboardRoute = HttpRouter.add(
+  "POST",
+  "/api/dashboards/control",
+  Effect.gen(function* () {
+    yield* authenticateRawRouteWithScope(AuthSettingsWriteScope);
+    const request = yield* HttpServerRequest.HttpServerRequest;
+    const decoded = yield* decodeDashboardControl(yield* request.json).pipe(Effect.option);
+    if (Option.isNone(decoded))
+      return HttpServerResponse.text("Invalid dashboard action.", { status: 400 });
+    return yield* controlDashboard(decoded.value.id, decoded.value.action).pipe(
+      Effect.flatMap((dashboards) => HttpServerResponse.json({ dashboards })),
+      Effect.catchTags({
+        DashboardsError: (error) =>
+          Effect.succeed(HttpServerResponse.text(error.message, { status: 422 })),
+      }),
+    );
+  }).pipe(
+    Effect.catchTags({
+      EnvironmentAuthInvalidError: HttpServerRespondable.toResponse,
+      EnvironmentInternalError: HttpServerRespondable.toResponse,
+      EnvironmentScopeRequiredError: HttpServerRespondable.toResponse,
+    }),
+  ),
+);
 
 export const layerSynctexRoute = HttpRouter.add(
   "POST",

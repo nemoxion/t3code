@@ -48,6 +48,7 @@ import {
   TerminalSquare,
   Volume2Icon,
   VolumeOffIcon,
+  LayoutDashboard,
 } from "lucide-react";
 import {
   type KeyboardEvent as ReactKeyboardEvent,
@@ -143,6 +144,8 @@ export interface RightPanelTabsProps {
   onAddPullRequest: () => void;
   onAddPullRequests: () => void;
   onAddDevice: () => void;
+  /** Absent where dashboards are not offered. */
+  onAddDashboards?: (() => void) | undefined;
   /** Absent where side chats are not offered. */
   onAddSideChat?: (() => void) | undefined;
   browserAvailable: boolean;
@@ -324,6 +327,8 @@ function RightPanelEmptyState(props: {
   onAddPullRequest: () => void;
   onAddPullRequests: () => void;
   onAddDevice: () => void;
+  /** Absent where dashboards are not offered. */
+  onAddDashboards?: (() => void) | undefined;
   /** Absent where side chats are not offered. */
   onAddSideChat?: (() => void) | undefined;
   browserAvailable: boolean;
@@ -396,6 +401,19 @@ function RightPanelEmptyState(props: {
       disabledReason: SURFACE_UNAVAILABLE_HINTS.device,
       onClick: props.onAddDevice,
     },
+    ...(props.onAddDashboards
+      ? [
+          {
+            label: "Dashboards",
+            description: "Show a local dashboard page published by this server.",
+            icon: LayoutDashboard,
+            shortcut: "O",
+            available: true,
+            disabledReason: "",
+            onClick: props.onAddDashboards,
+          },
+        ]
+      : []),
     ...(props.onAddSideChat
       ? [
           {
@@ -592,6 +610,8 @@ function surfaceTitle(
       return `#${surface.number}`;
     case "pull-requests":
       return "Pull requests";
+    case "dashboards":
+      return "Dashboards";
     case "device":
       return surface.title ?? surface.target?.name ?? "Device";
     case "side-chat":
@@ -684,6 +704,8 @@ function SurfaceIcon({
       );
     case "pull-requests":
       return <PullRequestGlyph.link className="size-3 shrink-0" />;
+    case "dashboards":
+      return <LayoutDashboard className="size-3 shrink-0" />;
     case "side-chat":
       return <SideChatTabIcon environmentId={environmentId} threadId={surface.threadId} />;
     case "device":
@@ -1149,6 +1171,18 @@ export function RightPanelTabs(props: RightPanelTabsProps) {
       disabledReason: SURFACE_DISABLED_REASONS.device,
       onClick: props.onAddDevice,
     },
+    ...(props.onAddDashboards
+      ? [
+          {
+            label: "Dashboards",
+            icon: LayoutDashboard,
+            shortcut: "O",
+            available: true,
+            disabledReason: "",
+            onClick: props.onAddDashboards,
+          },
+        ]
+      : []),
     ...(props.onAddSideChat
       ? [
           {
@@ -1546,6 +1580,7 @@ export function RightPanelTabs(props: RightPanelTabsProps) {
             onAddPullRequest={props.onAddPullRequest}
             onAddPullRequests={props.onAddPullRequests}
             onAddDevice={props.onAddDevice}
+            onAddDashboards={props.onAddDashboards}
             onAddSideChat={props.onAddSideChat}
             browserAvailable={props.browserAvailable}
             terminalAvailable={props.terminalAvailable}
