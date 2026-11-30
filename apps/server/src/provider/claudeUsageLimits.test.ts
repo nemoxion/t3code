@@ -84,6 +84,27 @@ describe("claudeUsageResponseToLimits", () => {
     ).toEqual({ overageIncluded: "Fable" });
   });
 
+  it("waits for turns on a setup token but calls an API key unsupported", () => {
+    const response = { rate_limits_available: false, rate_limits: null };
+    expect(
+      claudeUsageResponseToLimits({ checkedAt, response, tokenSource: "CLAUDE_CODE_OAUTH_TOKEN" }),
+    ).toEqual({
+      limits: {
+        checkedAt,
+        windows: [],
+        unavailable: {
+          reason: "probeFailed",
+          message: "Limits appear after this account's next turn.",
+        },
+      },
+      names: { overageIncluded: undefined, limitsFromTurns: true },
+    });
+    expect(claudeUsageResponseToLimits({ checkedAt, response, tokenSource: "none" })).toEqual({
+      limits: { checkedAt, windows: [], unavailable: { reason: "unsupported" } },
+      names: { overageIncluded: undefined },
+    });
+  });
+
   it("skips a window the endpoint reports without a utilization", () => {
     expect(
       claudeUsageResponseToLimits({
@@ -263,6 +284,41 @@ describe("claudeRateLimitEventToUpdate", () => {
         },
       ],
     });
+  });
+
+  it("reads every unified window, completing them only when turns are the sole source", () => {
+    // Captured from Claude Code 2.1.332; the top-level utilization appears only past a threshold.
+    const event = {
+      status: "allowed",
+      resetsAt: 1_796_000_400,
+      rateLimitType: "five_hour",
+      unifiedWindows: {
+        five_hour: { utilization: 0.06, resetsAt: 1_796_000_400, status: "allowed" },
+        seven_day: { utilization: 0.86, resetsAt: 1_796_313_600, status: "allowed_warning" },
+      },
+    } as const;
+    const windows = [
+      {
+        id: "five_hour",
+        kind: "session",
+        label: "Session",
+        usedPercent: 6,
+        windowDurationMins: 300,
+        resetsAt: "2026-11-30T01:00:00.000Z",
+      },
+      {
+        id: "seven_day",
+        kind: "weekly",
+        label: "Weekly",
+        usedPercent: 86,
+        windowDurationMins: 10080,
+        resetsAt: "2026-12-03T16:00:00.000Z",
+      },
+    ];
+    expect(claudeRateLimitEventToUpdate(event, noNames)).toEqual({ windows });
+    expect(
+      claudeRateLimitEventToUpdate(event, { overageIncluded: undefined, limitsFromTurns: true }),
+    ).toEqual({ windows, complete: true });
   });
 
   it("lands the streamed overage-included bucket on the row the probe named", () => {

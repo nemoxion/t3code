@@ -41,6 +41,8 @@ const decodeSpendBudget = Schema.decodeUnknownOption(
 
 export interface ClaudeScopedLimitNames {
   readonly overageIncluded: string | undefined;
+  /** The probe cannot read this login's limits, so each turn's windows are the whole picture. */
+  readonly limitsFromTurns?: boolean;
 }
 
 export const makeClaudeScopedLimitNames = Ref.make<ClaudeScopedLimitNames>({
@@ -163,32 +165,62 @@ function makeWindow(
   };
 }
 
+// The CLI reports every unified window on each event; the SDK typings omit it.
+const decodeUnifiedWindows = Schema.decodeUnknownOption(
+  Schema.Record(
+    Schema.String,
+    Schema.Struct({ utilization: Schema.Number, resetsAt: Schema.optionalKey(Schema.Number) }),
+  ),
+);
+
 /** Stream utilization is 0-1. Drop unnamed overage buckets until probed to avoid unreconcilable rows. */
 export function claudeRateLimitEventToUpdate(
   info: SDKRateLimitInfo,
   names: ClaudeScopedLimitNames,
 ): ProviderUsageLimitsUpdate | undefined {
+  const unified = Option.getOrUndefined(
+    decodeUnifiedWindows((info as { readonly unifiedWindows?: unknown }).unifiedWindows),
+  );
+  const windows = Object.keys(WINDOWS).flatMap((id) => {
+    const window = unified?.[id];
+    return window
+      ? [makeWindow(id, window.utilization * 100, isoFromEpochSeconds(window.resetsAt))]
+      : [];
+  });
+  const unifiedCount = windows.length;
   const type: string | undefined = info.rateLimitType;
-  if (!type || typeof info.utilization !== "number") {
-    return undefined;
+  if (type && typeof info.utilization === "number") {
+    const usedPercent = info.utilization * 100;
+    const resetsAt = isoFromEpochSeconds(info.resetsAt);
+    if (type in WINDOWS && unified?.[type] === undefined) {
+      windows.push(makeWindow(type, usedPercent, resetsAt));
+    } else if (type === OVERAGE_INCLUDED_EVENT_TYPE && names.overageIncluded) {
+      windows.push(scopedWindow(names.overageIncluded, usedPercent, resetsAt));
+    }
   }
-  const usedPercent = info.utilization * 100;
-  const resetsAt = isoFromEpochSeconds(info.resetsAt);
-  if (type in WINDOWS) {
-    return { windows: [makeWindow(type, usedPercent, resetsAt)] };
-  }
-  if (type === OVERAGE_INCLUDED_EVENT_TYPE && names.overageIncluded) {
-    return { windows: [scopedWindow(names.overageIncluded, usedPercent, resetsAt)] };
-  }
-  return undefined;
+  if (windows.length === 0) return undefined;
+  const complete = names.limitsFromTurns === true && unifiedCount === Object.keys(WINDOWS).length;
+  return { windows, ...(complete ? { complete } : {}) };
 }
 
 /** get_usage percentages are already 0-100. */
 export function claudeUsageResponseToLimits(input: {
   readonly response: Pick<SDKControlGetUsageResponse, "rate_limits_available" | "rate_limits">;
   readonly checkedAt: string;
+  readonly tokenSource?: string | undefined;
 }): { readonly limits: ServerProviderUsageLimits; readonly names: ClaudeScopedLimitNames } {
   const { response, checkedAt } = input;
+  // A `claude setup-token` token cannot read limits, though its turns still stream them.
+  if (!response.rate_limits_available && input.tokenSource === "CLAUDE_CODE_OAUTH_TOKEN") {
+    return {
+      limits: makeUnavailableUsageLimits({
+        checkedAt,
+        reason: "probeFailed",
+        message: "Limits appear after this account's next turn.",
+      }),
+      names: { overageIncluded: undefined, limitsFromTurns: true },
+    };
+  }
   if (!response.rate_limits_available || !response.rate_limits) {
     return {
       limits: makeUnavailableUsageLimits({

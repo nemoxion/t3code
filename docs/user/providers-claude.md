@@ -37,6 +37,12 @@ threads can switch only between Claude instances with the same config directory.
 Separate account directories stay isolated, including their local conversation
 state. Claude does not have Codex's shared-home and shadow-home arrangement.
 
+To share conversations and settings between two subscriptions instead, keep both
+instances on the same config directory. Run `claude setup-token`, sign in with the
+second account, and add the token as a sensitive `CLAUDE_CODE_OAUTH_TOKEN`
+variable in the second instance's **Environment**. Its plan limits appear after
+its first turn, and it cannot use Claude in Chrome.
+
 For presets that differ only in API keys or endpoints, use the instance's
 **Environment variables**. Variable assignments do not belong in **Launch arguments**.
 
