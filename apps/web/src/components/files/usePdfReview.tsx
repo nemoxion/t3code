@@ -325,26 +325,37 @@ export function usePdfReview(
                 {outgoingCount}
               </span>
             ) : null}
-            <button
-              type="button"
-              className="flex size-8 shrink-0 cursor-pointer items-center justify-center rounded-full bg-success text-white shadow-xs shadow-success/24 outline-none transition-[scale] hover:bg-success/85 focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring disabled:pointer-events-none disabled:bg-foreground/12 disabled:text-muted-foreground disabled:shadow-none"
-              aria-label={
-                direct
-                  ? `Send ${outgoingCount} note(s) to the chat`
-                  : `Add ${outgoingCount} note(s) to the prompt`
-              }
-              disabled={
-                !canSend ||
-                (!outgoingCount && !speech?.blocksSubmission) ||
-                sending ||
-                speech?.preparing
-              }
-              onClick={() =>
-                speech ? speech.submitAfterDictation((text) => void send(text)) : void send()
-              }
-            >
-              <BotIcon className="size-4" />
-            </button>
+            <Tooltip>
+              <TooltipTrigger
+                render={
+                  <button
+                    type="button"
+                    className="flex size-8 shrink-0 cursor-pointer items-center justify-center rounded-full bg-success text-white shadow-xs shadow-success/24 outline-none transition-[scale] hover:bg-success/85 focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring disabled:pointer-events-none disabled:bg-foreground/12 disabled:text-muted-foreground disabled:shadow-none"
+                    aria-label={
+                      direct
+                        ? `Send ${outgoingCount} note(s) to the chat`
+                        : `Add ${outgoingCount} note(s) to the prompt`
+                    }
+                    disabled={
+                      !canSend ||
+                      (!outgoingCount && !speech?.blocksSubmission) ||
+                      sending ||
+                      speech?.preparing
+                    }
+                    onClick={() =>
+                      speech ? speech.submitAfterDictation((text) => void send(text)) : void send()
+                    }
+                  />
+                }
+              >
+                <BotIcon className="size-4" />
+              </TooltipTrigger>
+              <TooltipPopup side="top">
+                {direct
+                  ? "Send the notes to the chat now (Enter)"
+                  : "Add the notes to the prompt, to send with your question (Enter)"}
+              </TooltipPopup>
+            </Tooltip>
           </>
         </ComposerSurface.Host>
       </ComposerSurface.Shell>
