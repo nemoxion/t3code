@@ -4,6 +4,7 @@ import * as Schema from "effect/Schema";
 import { useLocalStorage } from "~/hooks/useLocalStorage";
 import { useRightPanelStore } from "~/rightPanelStore";
 import { usePdfReview } from "./usePdfReview";
+import { mergePdfRects, type PdfNotesStore } from "./pdfReview";
 import {
   useEffect,
   useEffectEvent,
@@ -191,6 +192,8 @@ export default function PdfViewer(props: {
   positionKey?: string;
   documentId?: string;
   threadRef?: ScopedThreadRef | undefined;
+  /** The PDF's notes file, where saved comments live; without it only messages are possible. */
+  notesStore?: PdfNotesStore | undefined;
   initialView?: PdfViewState;
   onViewChange?: (view: PdfViewState) => void;
 }) {
@@ -198,6 +201,7 @@ export default function PdfViewer(props: {
   const review = usePdfReview(
     props.documentId ?? props.positionKey ?? props.title,
     props.threadRef,
+    props.notesStore,
   );
   const [sourceError, setSourceError] = useState<string | null>(null);
   const searchingSource = useRef(false);
@@ -664,9 +668,7 @@ export default function PdfViewer(props: {
                   review.select({
                     ...point,
                     text,
-                    rects: Array.from(
-                      new Map(rects.map((box) => [JSON.stringify(box), box])).values(),
-                    ),
+                    rects: mergePdfRects(rects),
                   });
                 }}
                 className="absolute bg-white shadow-sm"
@@ -704,15 +706,15 @@ export default function PdfViewer(props: {
                       }}
                     />
                   ))}
-                {review.notes
-                  .filter((note) => note.page === index + 1)
-                  .map((note) => (
+                {review.marks
+                  .filter((mark) => mark.note.page === index + 1)
+                  .map((mark) => (
                     <PdfCommentMark
-                      key={note.id}
-                      note={note}
-                      active={review.activeNoteId === note.id}
-                      onEdit={() => review.edit(note)}
-                      onDelete={() => review.remove(note.id)}
+                      key={`${mark.kind}:${mark.note.id}`}
+                      mark={mark}
+                      active={review.activeNoteId === mark.note.id}
+                      onEdit={() => review.edit(mark)}
+                      onDelete={() => review.remove(mark)}
                     />
                   ))}
                 <PdfPage

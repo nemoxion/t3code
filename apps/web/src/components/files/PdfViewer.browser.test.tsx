@@ -301,45 +301,152 @@ it("places PDF comments, retries delivery, and removes delivered highlights", as
         }),
       );
     });
-    await screen.getByRole("textbox", { name: "PDF comment", exact: true }).click();
+    await screen.getByRole("textbox", { name: "PDF note", exact: true }).click();
     expect(screen.container.querySelector("[data-pdf-comment-selection]")).not.toBeNull();
     expect(screen.container.querySelector("button[data-pdf-comment-mark]")).toBeNull();
     await screen
-      .getByRole("textbox", { name: "PDF comment", exact: true })
+      .getByRole("textbox", { name: "PDF note", exact: true })
       .fill("Explain this result");
     expect(screen.container.querySelector("[data-pdf-comment-selection]")).toBeNull();
 
-    await screen.getByRole("button", { name: "Send 1 comment(s) to agent", exact: true }).click();
+    await screen.getByRole("button", { name: "Send 1 note(s) to agent", exact: true }).click();
     await expect.element(screen.getByRole("alert")).toHaveTextContent("Offline");
-    await screen.getByRole("button", { name: "Comment: Explain this result", exact: true }).click();
+    await screen.getByRole("button", { name: "Message: Explain this result", exact: true }).click();
     await expect
-      .element(screen.getByRole("button", { name: "Edit comment", exact: true }))
+      .element(screen.getByRole("button", { name: "Edit message", exact: true }))
       .toBeVisible();
-    await screen.getByRole("textbox", { name: "PDF comment", exact: true }).click();
+    await screen.getByRole("textbox", { name: "PDF note", exact: true }).click();
     await expect
-      .element(screen.getByRole("button", { name: "Edit comment", exact: true }))
+      .element(screen.getByRole("button", { name: "Edit message", exact: true }))
       .not.toBeInTheDocument();
-    await screen.getByRole("button", { name: "Comment: Explain this result", exact: true }).click();
-    await screen.getByRole("button", { name: "Edit comment", exact: true }).click();
-    await screen
-      .getByRole("textbox", { name: "PDF comment", exact: true })
-      .fill("Revised feedback");
+    await screen.getByRole("button", { name: "Message: Explain this result", exact: true }).click();
+    await screen.getByRole("button", { name: "Edit message", exact: true }).click();
+    await screen.getByRole("textbox", { name: "PDF note", exact: true }).fill("Revised feedback");
     await expect
-      .element(screen.getByRole("button", { name: "Send 1 comment(s) to agent", exact: true }))
+      .element(screen.getByRole("button", { name: "Send 1 note(s) to agent", exact: true }))
       .toBeEnabled();
-    await screen.getByRole("button", { name: "Comment: Revised feedback", exact: true }).click();
-    await screen.getByRole("button", { name: "Delete comment", exact: true }).click();
+    await screen.getByRole("button", { name: "Message: Revised feedback", exact: true }).click();
+    await screen.getByRole("button", { name: "Delete message", exact: true }).click();
     await expect
-      .element(screen.getByRole("button", { name: "Send 0 comment(s) to agent", exact: true }))
+      .element(screen.getByRole("button", { name: "Send 0 note(s) to agent", exact: true }))
       .toBeDisabled();
-    await screen.getByRole("textbox", { name: "PDF comment", exact: true }).fill("Final feedback");
-    await screen.getByRole("button", { name: "Send 1 comment(s) to agent", exact: true }).click();
+    await screen.getByRole("textbox", { name: "PDF note", exact: true }).fill("Final feedback");
+    await screen.getByRole("button", { name: "Send 1 note(s) to agent", exact: true }).click();
     await expect
-      .element(screen.getByRole("button", { name: "Send 0 comment(s) to agent", exact: true }))
+      .element(screen.getByRole("button", { name: "Send 0 note(s) to agent", exact: true }))
       .toBeDisabled();
     expect(screen.container.querySelector("button[data-pdf-comment-mark]")).toBeNull();
     expect(send).toHaveBeenCalledTimes(2);
     expect(send.mock.calls[1]![0]).toContain("Final feedback");
+  } finally {
+    URL.revokeObjectURL(url);
+  }
+});
+
+it("saves comments in the notes file, sends them to the agent, and converts between kinds", async () => {
+  setup(0);
+  const url = URL.createObjectURL(testPdf());
+  const send = vi.fn<(text: string) => Promise<void>>().mockResolvedValue();
+  const threadRef = {
+    environmentId: EnvironmentId.make("comment-test"),
+    threadId: ThreadId.make(randomUUID()),
+  };
+  let file: string | null = null;
+  const notesStore = {
+    key: `notes:${randomUUID()}`,
+    pdfPath: "/work/paper.pdf",
+    notesPath: "/work/paper.pdf.notes.json",
+    read: async () => file,
+    write: vi.fn(async (contents: string) => {
+      file = contents;
+    }),
+    remove: vi.fn(async () => {
+      file = null;
+    }),
+  };
+  const savedComments = () =>
+    (JSON.parse(file ?? '{"notes":[]}') as { notes: { comment: string }[] }).notes.map(
+      (note) => note.comment,
+    );
+  try {
+    await using screen = await render(
+      <PdfCommentChatContext value={{ threadRef, send }}>
+        <div style={{ width: 700, height: 600, display: "flex" }}>
+          <PdfViewer
+            src={url}
+            title="paper.pdf"
+            documentId="/work/paper.pdf"
+            threadRef={threadRef}
+            notesStore={notesStore}
+          />
+        </div>
+      </PdfCommentChatContext>,
+    );
+    await vi.waitFor(() => expect(screen.container.querySelector("canvas")).not.toBeNull());
+    if (
+      screen
+        .getByRole("button", { name: "PDF comments", exact: true })
+        .element()
+        .getAttribute("aria-pressed") !== "true"
+    ) {
+      await screen.getByRole("button", { name: "PDF comments", exact: true }).click();
+    }
+    const canvas = screen.container.querySelector("canvas")!;
+    await vi.waitFor(() =>
+      expect(screen.container.querySelector("[data-pdf-text-layer] span")).not.toBeNull(),
+    );
+    await act(async () => {
+      const text = screen.container.querySelector("[data-pdf-text-layer] span")!;
+      const range = document.createRange();
+      range.selectNodeContents(text);
+      window.getSelection()!.removeAllRanges();
+      window.getSelection()!.addRange(range);
+      const rect = canvas.getBoundingClientRect();
+      canvas.dispatchEvent(
+        new PointerEvent("pointerup", {
+          bubbles: true,
+          button: 0,
+          clientX: rect.left + rect.width / 2,
+          clientY: rect.top + rect.height / 2,
+        }),
+      );
+    });
+    const sendButton = (count: number) =>
+      screen.getByRole("button", { name: `Send ${count} note(s) to agent`, exact: true });
+    const toggle = (name: "Save as comment" | "For the agent") =>
+      screen.getByRole("button", { name, exact: true });
+    await screen.getByRole("textbox", { name: "PDF note", exact: true }).fill("Keep this");
+    // A message turned into a comment is saved, and still goes to the agent.
+    await toggle("Save as comment").click();
+    await vi.waitFor(() => expect(savedComments()).toEqual(["Keep this"]));
+    await expect.element(sendButton(1)).toBeEnabled();
+    expect(
+      screen.container.querySelector('button[data-pdf-comment-mark][data-kind="comment"]'),
+    ).not.toBeNull();
+    await toggle("For the agent").click();
+    await expect.element(sendButton(0)).toBeDisabled();
+    await expect.element(toggle("Save as comment")).toHaveAttribute("aria-pressed", "true");
+
+    await screen.getByRole("textbox", { name: "PDF note", exact: true }).fill("Keep this, revised");
+    await vi.waitFor(() => expect(savedComments()).toEqual(["Keep this, revised"]));
+
+    await toggle("For the agent").click();
+    await sendButton(1).click();
+    await vi.waitFor(() => expect(send).toHaveBeenCalledTimes(1));
+    expect(send.mock.calls[0]![0]).toContain('"type": "comment"');
+    expect(send.mock.calls[0]![0]).toContain('"notesFile": "/work/paper.pdf.notes.json"');
+    await expect.element(sendButton(0)).toBeDisabled();
+    expect(savedComments()).toEqual(["Keep this, revised"]);
+
+    // Turning off the only target switches to the other: the comment becomes a message,
+    // gone from the notes file.
+    await toggle("Save as comment").click();
+    await expect.element(toggle("For the agent")).toHaveAttribute("aria-pressed", "true");
+    await vi.waitFor(() => expect(file).toBeNull());
+    await expect.element(sendButton(1)).toBeEnabled();
+    await screen.getByRole("button", { name: "Message: Keep this, revised", exact: true }).click();
+    await screen.getByRole("button", { name: "Delete message", exact: true }).click();
+    await expect.element(sendButton(0)).toBeDisabled();
   } finally {
     URL.revokeObjectURL(url);
   }

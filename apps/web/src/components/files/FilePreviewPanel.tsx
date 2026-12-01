@@ -91,6 +91,7 @@ import { useAtomQueryRunner } from "~/state/use-atom-query-runner";
 import { AttachmentFilePreview } from "./AttachmentFilePreview";
 import { AudioPreview } from "./AudioPreview";
 import { BrowserDocumentFrame, isPdfPreviewFile } from "./BrowserDocumentFrame";
+import { projectPdfNotesStore } from "./pdfNotesStore";
 import { DelimitedTablePreview } from "./DelimitedTablePreview";
 import { PreviewImage } from "./PreviewImage";
 import FileBrowserPanel from "./FileBrowserPanel";
@@ -299,6 +300,7 @@ export function WorkspaceBrowserPreview(props: {
       documentKey={`${props.environmentId}:${resource._tag}:${props.threadRef.threadId}:${props.absolutePath}:${revision}`}
       documentId={`${props.environmentId}:${resource._tag}:${props.threadRef.threadId}:${props.absolutePath}`}
       threadRef={props.threadRef}
+      notesStore={pdf ? projectPdfNotesStore(props.environmentId, props.absolutePath) : undefined}
       title={props.title}
       pdf={pdf}
     />

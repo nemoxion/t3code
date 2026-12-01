@@ -59,6 +59,16 @@ button[data-pdf-comment-mark] {
   background: #ffc8002e;
   cursor: pointer;
 }
+/* Saved comments are green; messages for the agent keep the yellow, and queued comments
+   carry the same yellow as an underline, since they go to the agent with the messages. */
+button[data-pdf-comment-mark][data-kind="comment"] {
+  background: #2fb3412e;
+}
+
+button[data-pdf-comment-mark][data-kind="comment"][data-queued] {
+  box-shadow: inset 0 -2px 0 #e0a800;
+}
+
 button[data-pdf-comment-mark]:focus-visible {
   outline: 2px solid var(--primary);
 }

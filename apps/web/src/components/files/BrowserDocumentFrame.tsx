@@ -33,6 +33,7 @@ import {
 } from "react";
 import { FileSurfaceLoading } from "./fileSurfaceChrome";
 import type { PdfViewState } from "./PdfViewer";
+import type { PdfNotesStore } from "./pdfReview";
 
 import { useOpenLink } from "~/browser/useOpenLink";
 import { ExpandedImageDialog } from "~/components/chat/ExpandedImageDialog";
@@ -80,6 +81,7 @@ function PdfDocument(props: {
   documentKey: string;
   documentId: string;
   threadRef?: ScopedThreadRef | undefined;
+  notesStore?: PdfNotesStore | undefined;
 }) {
   const [view, setView] = useState<PdfViewState>({ page: 0, offset: 0, zoom: null, left: 0 });
   return (
@@ -91,6 +93,7 @@ function PdfDocument(props: {
         positionKey={props.documentId}
         documentId={props.documentId}
         threadRef={props.threadRef}
+        notesStore={props.notesStore}
         initialView={view}
         onViewChange={setView}
       />
@@ -105,6 +108,7 @@ function PdfDocumentRevision(props: {
   positionKey: string;
   documentId: string;
   threadRef?: ScopedThreadRef | undefined;
+  notesStore?: PdfNotesStore | undefined;
   initialView: PdfViewState;
   onViewChange: (view: PdfViewState) => void;
 }) {
@@ -117,6 +121,7 @@ function PdfDocumentRevision(props: {
         positionKey={props.positionKey}
         documentId={props.documentId}
         threadRef={props.threadRef}
+        notesStore={props.notesStore}
         initialView={props.initialView}
         onViewChange={props.onViewChange}
       />
@@ -138,6 +143,8 @@ export function BrowserDocumentFrame(props: {
   readonly documentKey?: string | undefined;
   /** Resource identity without its revision, so PDF reloads can retain the reading position. */
   readonly documentId?: string | undefined;
+  /** A PDF's notes file, where its saved comments live. */
+  readonly notesStore?: PdfNotesStore | undefined;
 }) {
   const key = props.documentKey ?? props.src;
   return props.pdf ? (
@@ -146,6 +153,7 @@ export function BrowserDocumentFrame(props: {
       documentKey={key}
       documentId={props.documentId ?? key}
       threadRef={props.threadRef}
+      notesStore={props.notesStore}
       src={props.src}
       title={props.title}
     />
