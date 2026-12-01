@@ -434,3 +434,46 @@ it("retains the reading position while its mounted PDF tab is hidden", async () 
     URL.revokeObjectURL(url);
   }
 });
+
+it("zooms with a trackpad pinch and a two-finger touch pinch", async () => {
+  const url = URL.createObjectURL(testPdf());
+  try {
+    const container = document.createElement("div");
+    container.style.cssText = "display:flex;width:500px;height:600px";
+    await using screen = await render(<PdfViewer src={url} title="Planning PDF" />, {
+      container,
+    });
+    await expect.element(screen.getByText("1 / 2 pages"), { timeout: 10_000 }).toBeVisible();
+    const region = screen.container.querySelector<HTMLElement>('[role="region"]')!;
+    await expect.element(screen.getByText("Fit width")).toBeVisible();
+
+    const wheel = new WheelEvent("wheel", {
+      ctrlKey: true,
+      deltaY: -30,
+      bubbles: true,
+      cancelable: true,
+    });
+    region.dispatchEvent(wheel);
+    expect(wheel.defaultPrevented).toBe(true);
+    await vi.waitFor(() => expect(screen.container.textContent).not.toContain("Fit width"));
+    const percent = () => Number(/(\d+)%/.exec(screen.container.textContent ?? "")?.[1]);
+    const afterWheel = percent();
+    expect(afterWheel).toBeGreaterThan(100);
+
+    const touch = (x: number, y: number, id: number) =>
+      new Touch({ identifier: id, target: region, clientX: x, clientY: y });
+    const send = (type: string, fingers: number) =>
+      region.dispatchEvent(
+        new TouchEvent(type, {
+          touches: [touch(100, 100, 1), touch(100 + fingers, 100, 2)],
+          bubbles: true,
+          cancelable: true,
+        }),
+      );
+    send("touchstart", 100);
+    send("touchmove", 50);
+    await vi.waitFor(() => expect(percent()).toBeLessThan(afterWheel));
+  } finally {
+    URL.revokeObjectURL(url);
+  }
+});

@@ -24,10 +24,10 @@ describe("pdfPageWidth", () => {
 });
 
 describe("stepPdfZoom", () => {
-  it("steps by a quarter and clamps to 25%..300%", () => {
+  it("steps by a quarter and clamps to 25%..500%", () => {
     expect(stepPdfZoom(1, 1)).toBe(1.25);
     expect(stepPdfZoom(1, -1)).toBe(0.75);
-    expect(stepPdfZoom(2.9, 1)).toBe(3);
+    expect(stepPdfZoom(4.9, 1)).toBe(5);
     expect(stepPdfZoom(0.3, -1)).toBe(0.25);
   });
 

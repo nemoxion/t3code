@@ -1,10 +1,16 @@
-import { AuthSettingsWriteScope, type EnvironmentId } from "@t3tools/contracts";
+import {
+  AuthSettingsWriteScope,
+  type EnvironmentId,
+  type ScopedThreadRef,
+} from "@t3tools/contracts";
+import { isAbsolutePath } from "@t3tools/shared/path";
 import { LayoutDashboard, Play, Plus, RotateCw, Settings2, Square, Trash2 } from "lucide-react";
-import { useEffect, useState } from "react";
+import { type RefObject, useEffect, useRef, useState } from "react";
 
 import { Button } from "~/components/ui/button";
 import { Input } from "~/components/ui/input";
 import { resolvePrimaryEnvironmentHttpUrl } from "~/environments/primary/target";
+import { useRightPanelStore } from "~/rightPanelStore";
 import { useEnvironmentScope } from "~/state/session";
 
 interface Dashboard {
@@ -268,12 +274,60 @@ function DashboardsEditor(props: {
   );
 }
 
-export function DashboardsPanel(props: { environmentId: EnvironmentId }) {
+/**
+ * Messages between a dashboard frame and this panel. The dashboard sends `hello`; the panel
+ * answers with `host`, listing what it can do, and then accepts `open-file` with an absolute
+ * path (and optional 1-based line) to show in the thread's file viewer, such as the PDF viewer.
+ */
+const DASHBOARD_HELLO = "t3:dashboard-hello";
+const DASHBOARD_HOST = "t3:dashboard-host";
+const DASHBOARD_OPEN_FILE = "t3:open-file";
+
+function useDashboardHostMessages(
+  frame: RefObject<HTMLIFrameElement | null>,
+  dashboardUrl: string | undefined,
+  threadRef: ScopedThreadRef | undefined,
+) {
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- a window message listener for the dashboard frame, held while it is shown.
+  useEffect(() => {
+    if (!dashboardUrl || !threadRef) return;
+    const origin = new URL(dashboardUrl, window.location.href).origin;
+    const onMessage = (event: MessageEvent) => {
+      const source = frame.current?.contentWindow;
+      if (!source || event.source !== source || event.origin !== origin) return;
+      const data: unknown = event.data;
+      if (typeof data !== "object" || data === null) return;
+      const message = data as { type?: unknown; path?: unknown; line?: unknown };
+      if (message.type === DASHBOARD_HELLO) {
+        source.postMessage({ type: DASHBOARD_HOST, capabilities: ["open-file"] }, origin);
+      } else if (
+        message.type === DASHBOARD_OPEN_FILE &&
+        typeof message.path === "string" &&
+        isAbsolutePath(message.path)
+      ) {
+        const line =
+          typeof message.line === "number" && Number.isInteger(message.line) && message.line > 0
+            ? message.line
+            : undefined;
+        useRightPanelStore.getState().openFile(threadRef, message.path, line);
+      }
+    };
+    window.addEventListener("message", onMessage);
+    return () => window.removeEventListener("message", onMessage);
+  }, [frame, dashboardUrl, threadRef]);
+}
+
+export function DashboardsPanel(props: {
+  environmentId: EnvironmentId;
+  /** The thread whose right panel opens files a dashboard asks to show. */
+  threadRef?: ScopedThreadRef;
+}) {
   const canConfigure = useEnvironmentScope(props.environmentId, AuthSettingsWriteScope);
   const [state, setState] = useState<DashboardsState>({ status: "loading" });
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [reloadKey, setReloadKey] = useState(0);
   const [editing, setEditing] = useState(false);
+  const frameRef = useRef<HTMLIFrameElement>(null);
 
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- loads the list from the server once per mount.
   useEffect(() => {
@@ -287,6 +341,13 @@ export function DashboardsPanel(props: { environmentId: EnvironmentId }) {
     );
     return () => controller.abort();
   }, []);
+
+  const selectedUrl =
+    state.status === "ready" && !editing
+      ? (state.dashboards.find((dashboard) => dashboard.id === selectedId) ?? state.dashboards[0])
+          ?.url
+      : undefined;
+  useDashboardHostMessages(frameRef, selectedUrl, props.threadRef);
 
   if (state.status !== "ready") {
     return (
@@ -352,6 +413,7 @@ export function DashboardsPanel(props: { environmentId: EnvironmentId }) {
         />
       ) : selected ? (
         <iframe
+          ref={frameRef}
           key={`${selected.id}:${reloadKey}`}
           title={selected.name}
           src={selected.url}

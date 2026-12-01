@@ -79,6 +79,7 @@ function PdfPage(props: {
     let cancelled = false;
     let paint: ReturnType<Awaited<ReturnType<PDFDocumentProxy["getPage"]>>["render"]> | undefined;
     let layer: TextLayer | undefined;
+    let buffer: HTMLCanvasElement | undefined;
     let loadedPage: Awaited<ReturnType<PDFDocumentProxy["getPage"]>> | undefined;
     void (async () => {
       const page = await pdf.getPage(index + 1);
@@ -95,10 +96,12 @@ function PdfPage(props: {
         window.devicePixelRatio || 1,
         Math.sqrt((8 * 1024 * 1024) / (viewport.width * viewport.height)),
       );
-      canvas.current.width = Math.ceil(viewport.width * ratio);
-      canvas.current.height = Math.ceil(viewport.height * ratio);
+      // Resizing a canvas clears it, so the page paints offscreen and is copied over in one step.
+      buffer = document.createElement("canvas");
+      buffer.width = Math.ceil(viewport.width * ratio);
+      buffer.height = Math.ceil(viewport.height * ratio);
       paint = page.render({
-        canvas: canvas.current,
+        canvas: buffer,
         viewport,
         transform: [ratio, 0, 0, ratio, 0, 0],
         background: "white",
@@ -111,6 +114,13 @@ function PdfPage(props: {
         textContentSource: page.streamTextContent(),
       });
       await Promise.all([paint.promise, layer.render()]);
+      const visible = canvas.current;
+      if (!cancelled && visible) {
+        visible.width = buffer.width;
+        visible.height = buffer.height;
+        visible.getContext("2d")?.drawImage(buffer, 0, 0);
+      }
+      buffer.width = 0;
     })().catch((cause: unknown) => {
       if (!cancelled)
         onError(cause instanceof Error ? cause.message : "This PDF page could not render.");
@@ -119,6 +129,7 @@ function PdfPage(props: {
       cancelled = true;
       paint?.cancel();
       layer?.cancel();
+      if (buffer) buffer.width = 0;
       // Release operator lists when virtual pages leave the viewport.
       void Promise.allSettled([paint?.promise]).then(() => loadedPage?.cleanup());
     };
@@ -661,6 +672,7 @@ export default function PdfViewer(props: {
                 className="absolute bg-white shadow-sm"
                 style={
                   {
+                    ...(dark ? { backgroundColor: "black" } : null),
                     top: offsets[index],
                     left: Math.max(16, (viewport.width - width) / 2),
                     width,

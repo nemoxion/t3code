@@ -175,7 +175,7 @@ export function RightPanelSurfaceContent(props: {
     case "pull-requests":
       return <ThreadPullRequestsPanel threadRef={threadRef} />;
     case "dashboards":
-      return <DashboardsPanel environmentId={props.environmentId} />;
+      return <DashboardsPanel environmentId={props.environmentId} threadRef={threadRef} />;
     case "side-chat":
       // Not lazy: revealing a suspended tiptap editor tears down its view and crashes the composer.
       return (
