@@ -426,6 +426,13 @@ it("saves comments in the notes file, sends them to the agent, and converts betw
     await toggle("For the agent").click();
     await expect.element(sendButton(0)).toBeDisabled();
     await expect.element(toggle("Save as comment")).toHaveAttribute("aria-pressed", "true");
+    // With a saved comment, Export asks whether to embed it as a PDF annotation.
+    await screen.getByRole("button", { name: "Export PDF", exact: true }).click();
+    await expect
+      .element(screen.getByRole("checkbox", { name: "Embed comments as PDF annotations" }))
+      .toBeChecked();
+    await expect.element(screen.getByText("Embed 1 comment as PDF annotations")).toBeVisible();
+    await screen.getByRole("button", { name: "Cancel", exact: true }).click();
 
     await screen.getByRole("textbox", { name: "PDF note", exact: true }).fill("Keep this, revised");
     await vi.waitFor(() => expect(savedComments()).toEqual(["Keep this, revised"]));

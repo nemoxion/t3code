@@ -346,6 +346,8 @@ export function usePdfReview(
     open,
     toggle: () => setOpen((value) => !value),
     marks,
+    /** Saved comments, with typing not yet written. */
+    comments: saved.comments,
     activeNoteId: open ? (editing?.id ?? null) : null,
     draftAnchor: open && draftActive && !editing ? anchor : null,
     select: (value: PdfAnchor) => {

@@ -1,4 +1,5 @@
 import { PdfCommentMark } from "./PdfCommentMark";
+import { PdfExportAction } from "./PdfExportAction";
 import type { ScopedThreadRef } from "@t3tools/contracts";
 import * as Schema from "effect/Schema";
 import { useLocalStorage } from "~/hooks/useLocalStorage";
@@ -176,7 +177,7 @@ function PdfPage(props: {
   return (
     <>
       <canvas
-        style={{ filter: props.dark ? "invert(1) hue-rotate(180deg)" : undefined }}
+        style={{ filter: props.dark ? DARK_PAGE_FILTER : undefined }}
         ref={canvas}
         aria-label={`Page ${index + 1}`}
         className="block h-full w-full"
@@ -185,6 +186,11 @@ function PdfPage(props: {
     </>
   );
 }
+
+// Soft dark reading: a partial inversion turns white pages dark gray (#1f1f1f) and black text
+// light gray (#e0e0e0), easier on the eyes than pure black and white; hues keep their color.
+const DARK_PAGE_FILTER = "invert(0.88) hue-rotate(180deg)";
+const DARK_PAGE_BACKGROUND = "#1f1f1f";
 
 export default function PdfViewer(props: {
   src: string;
@@ -551,6 +557,7 @@ export default function PdfViewer(props: {
           </>
         ) : null}
         <span className="ml-auto" />
+        <PdfExportAction pdf={pdf} title={props.title} comments={review.comments} />
         <FileSurfaceAction label="Dark reading mode" pressed={dark} onPress={() => setDark(!dark)}>
           <MoonIcon className="size-3.5" />
         </FileSurfaceAction>
@@ -674,7 +681,7 @@ export default function PdfViewer(props: {
                 className="absolute bg-white shadow-sm"
                 style={
                   {
-                    ...(dark ? { backgroundColor: "black" } : null),
+                    ...(dark ? { backgroundColor: DARK_PAGE_BACKGROUND } : null),
                     top: offsets[index],
                     left: Math.max(16, (viewport.width - width) / 2),
                     width,

@@ -75,6 +75,7 @@
     "lucide-react": "^0.564.0",
     "mdast-util-from-markdown": "^2.0.3",
     "micromark-util-combine-extensions": "^2.0.1",
+    "pdf-lib": "1.17.1",
     "pdfjs-dist": "6.4.299",
     "pele": "catalog:",
     "react": "catalog:",
