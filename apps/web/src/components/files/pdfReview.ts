@@ -23,34 +23,6 @@ export const PdfNotes = Schema.Array(PdfNote);
 export type PdfNote = typeof PdfNote.Type;
 export type PdfAnchor = Pick<PdfNote, "page" | "fx" | "fy" | "text" | "rects">;
 
-/**
- * The chat message for notes sent to the agent: pending messages, and saved comments sent along
- * (which stay in the PDF's notes file).
- */
-export function pdfReviewMessage(
-  document: string,
-  messages: readonly PdfNote[],
-  comments: readonly PdfNote[] = [],
-  files?: { readonly pdf: string; readonly notes: string },
-) {
-  const item =
-    (type: "message" | "comment") =>
-    ({ sent: _, ...note }: PdfNote) => ({ type, ...note });
-  return [
-    "PDF review comments",
-    JSON.stringify(
-      {
-        document,
-        ...(files ? { path: files.pdf, notesFile: files.notes } : {}),
-        pageNumbering: "1-based",
-        comments: [...messages.map(item("message")), ...comments.map(item("comment"))],
-      },
-      null,
-      2,
-    ),
-  ].join("\n\n");
-}
-
 export function removeDeliveredPdfNotes(
   current: readonly PdfNote[],
   delivered: readonly PdfNote[],

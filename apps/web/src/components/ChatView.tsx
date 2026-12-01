@@ -74,6 +74,7 @@ import {
   type PreviewAnnotationPayload,
   ProviderInstanceId,
   type ServerProvider,
+  type PdfNoteContextRecord,
   type ScopedThreadRef,
   type ThreadId,
   ProviderInteractionMode,
@@ -3289,28 +3290,13 @@ export default function ChatView(props: ChatViewProps) {
         }}
       />
     ) : null;
-  const pdfCommentChat =
-    isServerThread && activeThreadRef && activeThreadId
-      ? {
-          threadRef: activeThreadRef,
-          send: async (text: string) => {
-            const result = await startThreadTurn({
-              environmentId,
-              input: {
-                threadId: activeThreadId,
-                message: { messageId: newMessageId(), role: "user", text, attachments: [] },
-                runtimeMode,
-                interactionMode: DEFAULT_INTERACTION_MODE,
-                dispatchMode: "queue",
-              },
-            });
-            if (result._tag === "Failure") {
-              const error = squashAtomCommandFailure(result);
-              throw error instanceof Error ? error : new Error("Could not queue PDF comments.");
-            }
-          },
-        }
-      : null;
+  const pdfCommentChat = activeThreadRef
+    ? {
+        threadRef: activeThreadRef,
+        addNotes: (records: ReadonlyArray<PdfNoteContextRecord>) =>
+          useComposerDraftStore.getState().addPdfNotes(composerDraftTarget, records),
+      }
+    : null;
   const rightPanelContent = (
     <PdfCommentChatContext value={pdfCommentChat}>
       <PdfTabContents

@@ -3,7 +3,6 @@ import {
   parsePdfNotesFile,
   pdfCommentFromNote,
   pdfNoteFromComment,
-  pdfReviewMessage,
   removeDeliveredPdfNotes,
   serializePdfNotesFile,
   type PdfNote,
@@ -24,23 +23,6 @@ it("removes only the delivered version and preserves notes added while sending",
   const edited = { ...note, comment: "Revised" };
   expect(removeDeliveredPdfNotes([edited], [note])).toEqual([edited]);
   expect(removeDeliveredPdfNotes([], [note])).toEqual([]);
-  const message = pdfReviewMessage("/work/paper.pdf", [note]);
-  expect(message).toContain("/work/paper.pdf");
-  expect(message).toContain('"page": 2');
-  expect(message).toContain('"text": "Claim"');
-  expect(message).not.toContain('"sent"');
-});
-
-it("names messages and comments apart, with the PDF and notes file", () => {
-  const note: PdfNote = { id: "a", page: 1, fx: 0, fy: 0, text: "Q", comment: "Ask", sent: false };
-  const saved = { ...note, id: "b", comment: "Keep" };
-  const message = pdfReviewMessage("doc", [note], [saved], {
-    pdf: "/lib/paper.pdf",
-    notes: "/lib/paper.pdf.notes.json",
-  });
-  expect(message).toContain('"type": "message"');
-  expect(message).toContain('"type": "comment"');
-  expect(message).toContain('"notesFile": "/lib/paper.pdf.notes.json"');
 });
 
 it("round-trips the notes file, sorted by position, and merges a line's selection boxes", () => {

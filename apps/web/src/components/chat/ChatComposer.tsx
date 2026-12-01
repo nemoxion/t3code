@@ -30,6 +30,7 @@ import type {
   PreviewAnnotationPayload,
   ThreadContextRecord,
   EnvironmentContextRecord,
+  PdfNoteContextRecord,
   ResolvedKeybindingsConfig,
   RuntimeMode,
   RuntimeRequestId,
@@ -336,6 +337,7 @@ export interface ChatComposerHandle {
     reviewComments: ReviewCommentContext[];
     threadContexts: ThreadContextRecord[];
     environmentContexts: EnvironmentContextRecord[];
+    pdfNotes: PdfNoteContextRecord[];
     selectedPromptEffort: string | null;
     selectedModelSelection: ModelSelection;
     multipleModelSelections: ReadonlyArray<ModelSelection> | null;
@@ -697,6 +699,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
   const composerReviewComments = composerDraft.reviewComments;
   const composerThreadContexts = attachmentDraft.threadContexts;
   const composerEnvironmentContexts = composerDraft.environmentContexts;
+  const composerPdfNotes = composerDraft.pdfNotes;
   const {
     pendingSnapShotAnimations,
     pendingSnapShotIds,
@@ -751,6 +754,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
     previewAnnotations: composerPreviewAnnotations,
     threadContexts: composerThreadContexts,
     environmentContexts: composerEnvironmentContexts,
+    pdfNotes: composerPdfNotes,
     images: composerImages,
     files: composerFiles,
     uploadsByImageId,
@@ -1292,6 +1296,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
   const setComposerDraftEnvironmentContexts = useComposerDraftStore(
     (store) => store.setEnvironmentContexts,
   );
+  const setComposerDraftPdfNotes = useComposerDraftStore((store) => store.setPdfNotes);
   const buildContextClipboardFragment = (contextIds: ReadonlyArray<string>): string | null => {
     const wanted = new Set(contextIds);
     const copiedFiles = new Map<string, File>();
@@ -1659,6 +1664,23 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
       restoredEnvironments.length > 0
     ) {
       setComposerDraftEnvironmentContexts(composerDraftTarget, nextEnvironments);
+    }
+
+    const livePdfNoteIds = new Set<string>(composerPdfNotes.map((record) => record.contextId));
+    const restoredPdfNotes = [...referenced].flatMap((contextId) => {
+      if (livePdfNoteIds.has(contextId)) return [];
+      const record = retained.pdfNotes.get(contextId);
+      return record ? [record] : [];
+    });
+    const nextPdfNotes = [
+      ...composerPdfNotes.filter((record) => referenced.has(record.contextId)),
+      ...restoredPdfNotes,
+    ];
+    for (const record of composerPdfNotes) {
+      if (!referenced.has(record.contextId)) retained.pdfNotes.set(record.contextId, record);
+    }
+    if (nextPdfNotes.length !== composerPdfNotes.length || restoredPdfNotes.length > 0) {
+      setComposerDraftPdfNotes(composerDraftTarget, nextPdfNotes);
     }
 
     for (const comment of composerReviewComments) {
@@ -3194,6 +3216,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
         reviewComments: composerReviewComments,
         threadContexts: composerThreadContexts,
         environmentContexts: composerEnvironmentContexts,
+        pdfNotes: composerPdfNotes,
         selectedPromptEffort,
         selectedModelSelection,
         multipleModelSelections:

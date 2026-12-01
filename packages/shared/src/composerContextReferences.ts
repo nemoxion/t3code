@@ -368,6 +368,18 @@ function formatComposerContextProviderPayload(record: KnownComposerContextRecord
       );
       return lines.join("\n");
     }
+    case "pdf-note": {
+      const lines = [`file: ${record.path}`, `page: ${record.page}`];
+      if (record.note === "comment") {
+        lines.push(
+          `kind: comment saved with the PDF${record.notesFile ? ` in ${record.notesFile}` : ""}${record.commentId ? ` (id ${record.commentId})` : ""}`,
+        );
+      } else lines.push("kind: message for you, not saved");
+      if (record.author) lines.push(`author: ${record.author}`);
+      if (record.quote.trim()) lines.push("quote:", indent(record.quote.trim()));
+      if (record.text.trim()) lines.push("note:", indent(record.text.trim()));
+      return lines.join("\n");
+    }
     case "environment":
       return [
         `label: ${record.label}`,

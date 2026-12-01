@@ -3,6 +3,7 @@ import {
   sourceControlClients,
 } from "@t3tools/client-runtime/source-control-clients";
 import {
+  COMPOSER_CONTEXT_PDF_QUOTE_MAX_CHARS,
   COMPOSER_CONTEXT_PREVIEW_COMMENT_MAX_CHARS,
   COMPOSER_CONTEXT_REVIEW_DIFF_MAX_CHARS,
   COMPOSER_CONTEXT_REVIEW_TEXT_MAX_CHARS,
@@ -14,6 +15,7 @@ import type {
   EnvironmentContextRecord,
   EnvironmentId,
   FileContextRecord,
+  PdfNoteContextRecord,
   ImageContextRecord,
   KnownComposerContextRecord,
   MessageId,
@@ -235,6 +237,44 @@ export function environmentContextRecord(
   };
 }
 
+export function pdfNoteContextReference(record: PdfNoteContextRecord): ComposerContextReference {
+  return { kind: "pdf-note", contextId: record.contextId, label: record.label };
+}
+
+/** A PDF note as a chip: one per note, so sending it again reuses the chip. */
+export function pdfNoteContextRecord(note: {
+  readonly id: string;
+  readonly path: string;
+  readonly page: number;
+  readonly note: "comment" | "message";
+  readonly quote: string;
+  readonly text: string;
+  readonly notesFile?: string | undefined;
+  readonly author?: string | undefined;
+  readonly anchor?: { readonly x: number; readonly y: number } | undefined;
+}): PdfNoteContextRecord {
+  const quote = note.quote.replace(/\s+/g, " ").trim();
+  const subject = quote || note.text.replace(/\s+/g, " ").trim();
+  return {
+    version: 1,
+    kind: "pdf-note",
+    contextId: toKindScopedComposerContextId("pdf-note", note.id),
+    label: sanitizeComposerContextLabel(
+      `p. ${note.page} ${subject.length > 60 ? `${subject.slice(0, 59)}…` : subject}`,
+      "pdf-note",
+    ),
+    path: note.path,
+    page: note.page,
+    note: note.note,
+    quote: clampContextText(note.quote, COMPOSER_CONTEXT_PDF_QUOTE_MAX_CHARS),
+    text: clampContextText(note.text, COMPOSER_CONTEXT_REVIEW_TEXT_MAX_CHARS),
+    ...(note.notesFile ? { notesFile: note.notesFile } : {}),
+    ...(note.note === "comment" ? { commentId: note.id } : {}),
+    ...(note.author ? { author: note.author } : {}),
+    ...(note.anchor ? { anchor: { x: note.anchor.x, y: note.anchor.y } } : {}),
+  };
+}
+
 export function terminalContextRecord(context: TerminalContextDraft): TerminalContextRecord {
   return {
     version: 1,
@@ -382,6 +422,7 @@ export function buildMessageContext(input: {
   previewAnnotations: ReadonlyArray<PreviewAnnotationPayload>;
   threadContexts?: ReadonlyArray<ThreadContextRecord>;
   environmentContexts?: ReadonlyArray<EnvironmentContextRecord>;
+  pdfNotes?: ReadonlyArray<PdfNoteContextRecord>;
   replyTo?: ResponseContextRecord | null;
   attachments?: ReadonlyArray<BoundComposerAttachment>;
 }): OrchestrationMessageContext | undefined {
@@ -395,6 +436,7 @@ export function buildMessageContext(input: {
     ...input.reviewComments.map(reviewCommentContextRecord),
     ...(input.threadContexts ?? []),
     ...(input.environmentContexts ?? []),
+    ...(input.pdfNotes ?? []),
     ...(input.replyTo ? [input.replyTo] : []),
     ...input.previewAnnotations.map((annotation) =>
       previewAnnotationContextRecord(annotation, {

@@ -28,6 +28,7 @@ export const COMPOSER_CONTEXT_KINDS = [
   "thread",
   "environment",
   "response",
+  "pdf-note",
 ] as const;
 export type KnownComposerContextKind = (typeof COMPOSER_CONTEXT_KINDS)[number];
 
@@ -41,6 +42,7 @@ export const COMPOSER_CONTEXT_TERMINAL_TEXT_MAX_CHARS = 64_000;
 const COMPOSER_CONTEXT_ELEMENT_HTML_MAX_CHARS = 8_000;
 const COMPOSER_CONTEXT_ELEMENT_STYLES_MAX_CHARS = 8_000;
 export const COMPOSER_CONTEXT_REVIEW_TEXT_MAX_CHARS = 16_000;
+export const COMPOSER_CONTEXT_PDF_QUOTE_MAX_CHARS = 8_000;
 export const COMPOSER_CONTEXT_REVIEW_DIFF_MAX_CHARS = 32_000;
 export const COMPOSER_CONTEXT_PREVIEW_COMMENT_MAX_CHARS = 8_000;
 
@@ -228,6 +230,26 @@ export const EnvironmentContextRecord = Schema.Struct({
 export type EnvironmentContextRecord = typeof EnvironmentContextRecord.Type;
 
 /**
+ * A note on a PDF selection: a comment saved in the PDF's notes file (`<file>.pdf.notes.json`,
+ * so the agent can find it by `commentId`), or a message meant only for the agent. The quoted
+ * text and the note travel; page positions stay with the viewer, which `anchor` reopens at.
+ */
+export const PdfNoteContextRecord = Schema.Struct({
+  ...recordBase,
+  kind: Schema.Literal("pdf-note"),
+  path: TrimmedNonEmptyString.check(Schema.isMaxLength(2_048)),
+  page: PositiveInt,
+  note: Schema.Literals(["comment", "message"]),
+  quote: BoundedString(COMPOSER_CONTEXT_PDF_QUOTE_MAX_CHARS),
+  text: BoundedString(COMPOSER_CONTEXT_REVIEW_TEXT_MAX_CHARS),
+  notesFile: Schema.optionalKey(TrimmedNonEmptyString.check(Schema.isMaxLength(2_048))),
+  commentId: Schema.optionalKey(ShortString),
+  author: Schema.optionalKey(ShortString),
+  anchor: Schema.optionalKey(Schema.Struct({ x: Schema.Number, y: Schema.Number })),
+});
+export type PdfNoteContextRecord = typeof PdfNoteContextRecord.Type;
+
+/**
  * An earlier assistant response the user is replying to. Only its identity and opening travel:
  * the agent rereads the rest by item id, so a reply costs the same however long the response is.
  */
@@ -283,6 +305,7 @@ export const KnownComposerContextRecord = Schema.Union([
   ThreadContextRecord,
   EnvironmentContextRecord,
   ResponseContextRecord,
+  PdfNoteContextRecord,
 ]);
 export type KnownComposerContextRecord = typeof KnownComposerContextRecord.Type;
 

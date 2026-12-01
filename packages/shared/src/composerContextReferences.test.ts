@@ -430,6 +430,39 @@ describe("provider projection", () => {
     expect(projected).not.toMatch(/https?:/);
   });
 
+  it("projects a PDF note as its file, page, quote and note, without page positions", () => {
+    const projected = projectComposerContextForProvider({
+      text: "Is this right? [p. 2 Merge conflicts](t3-context://v1/pdf-note/pdf_c1)",
+      records: [
+        {
+          version: 1,
+          kind: "pdf-note",
+          contextId: ctx("pdf_c1"),
+          label: "p. 2 Merge conflicts",
+          path: "/work/paper.pdf",
+          page: 2,
+          note: "comment",
+          quote: "Merge conflicts are a recurring cost",
+          text: "Cite the original study.",
+          notesFile: "/work/paper.pdf.notes.json",
+          commentId: "c1",
+          author: "Reviewer 2",
+          anchor: { x: 0.25, y: 0.5 },
+        },
+      ],
+    });
+    expect(projected).toContain("[Pdf note: p. 2 Merge conflicts; ref=pdf_c1]");
+    expect(projected).toContain('<context kind="pdf-note" id="pdf_c1">');
+    expect(projected).toContain("file: /work/paper.pdf\npage: 2");
+    expect(projected).toContain(
+      "kind: comment saved with the PDF in /work/paper.pdf.notes.json (id c1)",
+    );
+    expect(projected).toContain("author: Reviewer 2");
+    expect(projected).toContain("quote:\n  Merge conflicts are a recurring cost");
+    expect(projected).toContain("note:\n  Cite the original study.");
+    expect(projected).not.toContain("0.25");
+  });
+
   it("marks duplicate identities unavailable instead of choosing one payload", () => {
     const projected = projectComposerContextForProvider({
       text: "[log](t3-context://v1/terminal/ctx_t)",

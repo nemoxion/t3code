@@ -1,6 +1,6 @@
 import { useRightPanelStore } from "~/rightPanelStore";
 import { randomUUID } from "~/lib/utils";
-import { EnvironmentId, ThreadId } from "@t3tools/contracts";
+import { EnvironmentId, ThreadId, type PdfNoteContextRecord } from "@t3tools/contracts";
 import { PdfCommentChatContext } from "./PdfCommentChatContext";
 import { expect, it, vi } from "vite-plus/test";
 import { act, render } from "../../../test/render";
@@ -248,20 +248,17 @@ it("restores page, within-page offset and zoom after a document revision", async
   }
 });
 
-it("places PDF comments, retries delivery, and removes delivered highlights", async () => {
+it("collects PDF messages and hands them to the chat as notes", async () => {
   setup(0);
   const url = URL.createObjectURL(testPdf());
-  const send = vi
-    .fn<(text: string) => Promise<void>>()
-    .mockRejectedValueOnce(new Error("Offline"))
-    .mockResolvedValue();
+  const addNotes = vi.fn<(records: ReadonlyArray<PdfNoteContextRecord>) => void>();
   const threadRef = {
     environmentId: EnvironmentId.make("review-test"),
     threadId: ThreadId.make(randomUUID()),
   };
   try {
     await using screen = await render(
-      <PdfCommentChatContext value={{ threadRef, send }}>
+      <PdfCommentChatContext value={{ threadRef, addNotes }}>
         <div style={{ width: 700, height: 600, display: "flex" }}>
           <PdfViewer
             src={url}
@@ -309,8 +306,8 @@ it("places PDF comments, retries delivery, and removes delivered highlights", as
       .fill("Explain this result");
     expect(screen.container.querySelector("[data-pdf-comment-selection]")).toBeNull();
 
-    await screen.getByRole("button", { name: "Send 1 note(s) to agent", exact: true }).click();
-    await expect.element(screen.getByRole("alert")).toHaveTextContent("Offline");
+    const addButton = (count: number) =>
+      screen.getByRole("button", { name: `Add ${count} note(s) to the chat`, exact: true });
     await screen.getByRole("button", { name: "Message: Explain this result", exact: true }).click();
     await expect
       .element(screen.getByRole("button", { name: "Edit message", exact: true }))
@@ -322,22 +319,24 @@ it("places PDF comments, retries delivery, and removes delivered highlights", as
     await screen.getByRole("button", { name: "Message: Explain this result", exact: true }).click();
     await screen.getByRole("button", { name: "Edit message", exact: true }).click();
     await screen.getByRole("textbox", { name: "PDF note", exact: true }).fill("Revised feedback");
-    await expect
-      .element(screen.getByRole("button", { name: "Send 1 note(s) to agent", exact: true }))
-      .toBeEnabled();
+    await expect.element(addButton(1)).toBeEnabled();
     await screen.getByRole("button", { name: "Message: Revised feedback", exact: true }).click();
     await screen.getByRole("button", { name: "Delete message", exact: true }).click();
-    await expect
-      .element(screen.getByRole("button", { name: "Send 0 note(s) to agent", exact: true }))
-      .toBeDisabled();
+    await expect.element(addButton(0)).toBeDisabled();
     await screen.getByRole("textbox", { name: "PDF note", exact: true }).fill("Final feedback");
-    await screen.getByRole("button", { name: "Send 1 note(s) to agent", exact: true }).click();
-    await expect
-      .element(screen.getByRole("button", { name: "Send 0 note(s) to agent", exact: true }))
-      .toBeDisabled();
+    await addButton(1).click();
+    await expect.element(addButton(0)).toBeDisabled();
     expect(screen.container.querySelector("button[data-pdf-comment-mark]")).toBeNull();
-    expect(send).toHaveBeenCalledTimes(2);
-    expect(send.mock.calls[1]![0]).toContain("Final feedback");
+    expect(addNotes).toHaveBeenCalledTimes(1);
+    expect(addNotes.mock.calls[0]![0]).toEqual([
+      expect.objectContaining({
+        kind: "pdf-note",
+        note: "message",
+        path: "/work/paper.pdf",
+        page: 1,
+        text: "Final feedback",
+      }),
+    ]);
   } finally {
     URL.revokeObjectURL(url);
   }
@@ -346,7 +345,7 @@ it("places PDF comments, retries delivery, and removes delivered highlights", as
 it("saves comments in the notes file, sends the edited one to the agent, and converts kinds", async () => {
   setup(0);
   const url = URL.createObjectURL(testPdf());
-  const send = vi.fn<(text: string) => Promise<void>>().mockResolvedValue();
+  const addNotes = vi.fn<(records: ReadonlyArray<PdfNoteContextRecord>) => void>();
   const threadRef = {
     environmentId: EnvironmentId.make("comment-test"),
     threadId: ThreadId.make(randomUUID()),
@@ -370,7 +369,7 @@ it("saves comments in the notes file, sends the edited one to the agent, and con
     );
   try {
     await using screen = await render(
-      <PdfCommentChatContext value={{ threadRef, send }}>
+      <PdfCommentChatContext value={{ threadRef, addNotes }}>
         <div style={{ width: 700, height: 600, display: "flex" }}>
           <PdfViewer
             src={url}
@@ -412,7 +411,7 @@ it("saves comments in the notes file, sends the edited one to the agent, and con
       );
     });
     const sendButton = (count: number) =>
-      screen.getByRole("button", { name: `Send ${count} note(s) to agent`, exact: true });
+      screen.getByRole("button", { name: `Add ${count} note(s) to the chat`, exact: true });
     const commentToggle = () =>
       screen.getByRole("button", { name: "Save as comment", exact: true });
     await screen.getByRole("textbox", { name: "PDF note", exact: true }).fill("Keep this");
@@ -436,9 +435,14 @@ it("saves comments in the notes file, sends the edited one to the agent, and con
     await vi.waitFor(() => expect(savedComments()).toEqual(["Keep this, revised"]));
 
     await sendButton(1).click();
-    await vi.waitFor(() => expect(send).toHaveBeenCalledTimes(1));
-    expect(send.mock.calls[0]![0]).toContain('"type": "comment"');
-    expect(send.mock.calls[0]![0]).toContain('"notesFile": "/work/paper.pdf.notes.json"');
+    expect(addNotes).toHaveBeenCalledTimes(1);
+    expect(addNotes.mock.calls[0]![0]).toEqual([
+      expect.objectContaining({
+        note: "comment",
+        notesFile: "/work/paper.pdf.notes.json",
+        text: "Keep this, revised",
+      }),
+    ]);
     expect(savedComments()).toEqual(["Keep this, revised"]);
 
     // Turning Comment off makes it a message again, gone from the notes file.
@@ -500,7 +504,7 @@ it("shows comments other readers embedded and imports them into the notes file",
   };
   try {
     await using screen = await render(
-      <PdfCommentChatContext value={{ threadRef, send: async () => {} }}>
+      <PdfCommentChatContext value={{ threadRef, addNotes: () => {} }}>
         <div style={{ width: 700, height: 600, display: "flex" }}>
           <PdfViewer
             src={url}

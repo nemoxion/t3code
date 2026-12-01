@@ -23,6 +23,7 @@ import {
 import { PREFERRED_HIGHLIGHTER } from "../../lib/syntaxHighlighting";
 import ChatMarkdown from "../ChatMarkdown";
 import { EnvironmentContextChip } from "../EnvironmentContextChip";
+import { PdfNoteContextChip } from "../PdfNoteContextChip";
 import { ThreadContextChip } from "../ThreadContextChip";
 import { ResponseReplyCard } from "./AssistantCitationChip";
 import { MessageCircleIcon, MousePointerClickIcon, PaintbrushIcon } from "lucide-react";
@@ -100,6 +101,22 @@ function UserMessageMentionChip(props: {
         />
       </TooltipPopup>
     </Tooltip>
+  );
+}
+
+function UserMessagePdfNoteChip(props: {
+  record: Extract<KnownComposerContextRecord, { kind: "pdf-note" }>;
+  copyMarkdown: string;
+}) {
+  const { threadRef } = use(TimelineRowCtx);
+  return (
+    <PdfNoteContextChip
+      record={props.record}
+      copyMarkdown={props.copyMarkdown}
+      onOpen={
+        threadRef ? (path) => useRightPanelStore.getState().openFile(threadRef, path) : undefined
+      }
+    />
   );
 }
 
@@ -335,6 +352,16 @@ const userMessageContextPresentationRegistry = createContextPresentationRegistry
             leading={context.reference.leading ?? false}
             trailing={context.reference.trailing ?? false}
           />
+        ) : (
+          <UnavailableUserMessageContextChip {...context} />
+        ),
+    },
+    {
+      kind: "pdf-note",
+      canRender: (record) => record.kind === "pdf-note",
+      render: (record, context) =>
+        record.kind === "pdf-note" ? (
+          <UserMessagePdfNoteChip record={record} copyMarkdown={context.copyMarkdown} />
         ) : (
           <UnavailableUserMessageContextChip {...context} />
         ),

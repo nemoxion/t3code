@@ -18,13 +18,13 @@ import {
   pdfCommentFromNote,
   pdfNoteFromComment,
   removeDeliveredPdfNotes,
-  pdfReviewMessage,
   type PdfAnchor,
   type PdfComment,
   type PdfNote,
   type PdfNotesStore,
 } from "./pdfReview";
 import { usePdfComments } from "./usePdfComments";
+import { pdfNoteContextRecord } from "~/lib/composerContextRecords";
 import { isSamePdfComment } from "./pdfEmbeddedComments";
 
 /** A message for the agent, a saved comment, or a comment embedded in the PDF not yet imported. */
@@ -97,8 +97,6 @@ export function usePdfReview(
   const [editing, setEditing] = useState<{ kind: PdfNoteKind; id: string } | null>(null);
   const [draftActive, setDraftActive] = useState(false);
   const input = useRef<HTMLTextAreaElement>(null);
-  const [sending, setSending] = useState(false);
-  const busy = useRef(false);
   const [error, setError] = useState<string | null>(null);
   const canSend =
     chat &&
@@ -117,7 +115,11 @@ export function usePdfReview(
   const pending = notes.filter((note) => !note.sent);
   const outgoingCount = pending.length + (editingComment?.comment.trim() ? 1 : 0);
 
-  const send = async (text?: string) => {
+  /**
+   * Hands the collected messages and the comment being edited to the chat composer as chips, so
+   * the user can add a question and send them together. Messages leave the PDF; comments stay.
+   */
+  const send = (text?: string) => {
     const messages =
       text === undefined || !editingMessage
         ? pending
@@ -129,33 +131,47 @@ export function usePdfReview(
                 : [],
           );
     if (editingComment && text !== undefined) saved.changeText(editingComment.id, text);
-    const comments = editingComment
-      ? [
-          pdfNoteFromComment(
-            text === undefined ? editingComment : { ...editingComment, comment: text },
-          ),
-        ].filter((note) => note.comment.trim())
-      : [];
-    if (!canSend || busy.current || (!messages.length && !comments.length)) return;
-    busy.current = true;
-    setSending(true);
-    setError(null);
+    const comment = editingComment
+      ? text === undefined
+        ? editingComment
+        : { ...editingComment, comment: text }
+      : undefined;
+    const comments = comment?.comment.trim() ? [comment] : [];
+    if (!canSend || (!messages.length && !comments.length)) return;
+    const path = notesStore?.pdfPath ?? documentId;
     try {
-      await chat.send(
-        pdfReviewMessage(
-          documentId,
-          messages,
-          comments,
-          notesStore ? { pdf: notesStore.pdfPath, notes: notesStore.notesPath } : undefined,
+      chat.addNotes([
+        ...messages.map((note) =>
+          pdfNoteContextRecord({
+            id: note.id,
+            path,
+            page: note.page,
+            note: "message",
+            quote: note.text,
+            text: note.comment,
+            anchor: { x: note.fx, y: note.fy },
+          }),
         ),
-      );
+        ...comments.map((entry) =>
+          pdfNoteContextRecord({
+            id: entry.id,
+            path,
+            page: entry.page,
+            note: "comment",
+            quote: entry.quote,
+            text: entry.comment,
+            notesFile: notesStore?.notesPath,
+            author: entry.author,
+            anchor: entry.anchor,
+          }),
+        ),
+      ]);
       setNotes((current) => removeDeliveredPdfNotes(current, messages));
       setDraftActive(false);
+      setError(null);
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : String(cause));
     }
-    busy.current = false;
-    setSending(false);
   };
 
   const updateText = (text: string) => {
@@ -222,7 +238,7 @@ export function usePdfReview(
   ];
 
   const status = !canSend
-    ? "Open this PDF in a thread to send notes to its agent."
+    ? "Open this PDF in a thread to add notes to its chat."
     : saved.status === "unavailable"
       ? "Comments can be saved only for files in a workspace."
       : null;
@@ -245,8 +261,8 @@ export function usePdfReview(
             onKeyDown={(event) => {
               if (event.key !== "Enter" || event.shiftKey || event.nativeEvent.isComposing) return;
               event.preventDefault();
-              if (speech) speech.submitAfterDictation((text) => void send(text));
-              else void send();
+              if (speech) speech.submitAfterDictation((text) => send(text));
+              else send();
             }}
             placeholder={
               isComment ? "Comment on this selection…" : "Message the agent about this selection…"
@@ -279,16 +295,11 @@ export function usePdfReview(
             <button
               type="button"
               className="flex size-8 shrink-0 cursor-pointer items-center justify-center rounded-full bg-success text-white shadow-xs shadow-success/24 outline-none transition-[scale] hover:bg-success/85 focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring disabled:pointer-events-none disabled:bg-foreground/12 disabled:text-muted-foreground disabled:shadow-none"
-              aria-label={`Send ${outgoingCount} note(s) to agent`}
+              aria-label={`Add ${outgoingCount} note(s) to the chat`}
               disabled={
-                !canSend ||
-                (!outgoingCount && !speech?.blocksSubmission) ||
-                sending ||
-                speech?.preparing
+                !canSend || (!outgoingCount && !speech?.blocksSubmission) || speech?.preparing
               }
-              onClick={() =>
-                speech ? speech.submitAfterDictation((text) => void send(text)) : void send()
-              }
+              onClick={() => (speech ? speech.submitAfterDictation((text) => send(text)) : send())}
             >
               <BotIcon className="size-4" />
             </button>
