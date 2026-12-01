@@ -244,5 +244,30 @@ export function createProjectEnvironmentAtoms<R, E>(
             fileMetadata.refreshPath(environmentId, path, registry);
         }),
     }),
+    // Shares the write queue per path, so a delete never overtakes a pending write.
+    deleteFile: createEnvironmentRpcCommand(runtime, {
+      label: "environment-data:projects:delete-file",
+      tag: WS_METHODS.projectsDeleteFile,
+      scheduler: fileScheduler,
+      concurrency: {
+        mode: "serial",
+        key: ({ environmentId, input }) =>
+          JSON.stringify([environmentId, input.cwd, input.relativePath]),
+      },
+      execute: (input) =>
+        requestGuarded(WS_METHODS.projectsDeleteFile, input).pipe(
+          Effect.tap(() =>
+            fileMetadata.invalidate(resolveWorkspaceFilePath(input.relativePath, input.cwd)),
+          ),
+        ),
+      onSuccess: ({ environmentId, input }, registry) =>
+        Effect.sync(() =>
+          fileMetadata.refreshPath(
+            environmentId,
+            resolveWorkspaceFilePath(input.relativePath, input.cwd),
+            registry,
+          ),
+        ),
+    }),
   };
 }

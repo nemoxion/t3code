@@ -915,4 +915,38 @@ it.layer(layerTest, { excludeTestServices: true })("WorkspaceFileSystemLive", (i
       }),
     );
   });
+
+  describe("deleteFile", () => {
+    it.effect("deletes a workspace file once and leaves folders and outside paths alone", () =>
+      Effect.gen(function* () {
+        const workspaceFileSystem = yield* WorkspaceFileSystem.WorkspaceFileSystem;
+        const fileSystem = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        const cwd = yield* makeTempDir;
+        yield* writeTextFile(cwd, "docs/paper.pdf.notes.json", "{}\n");
+
+        const deleted = yield* workspaceFileSystem.deleteFile({
+          cwd,
+          relativePath: "docs/paper.pdf.notes.json",
+        });
+        expect(deleted).toEqual({ relativePath: "docs/paper.pdf.notes.json", deleted: true });
+        expect(yield* fileSystem.exists(path.join(cwd, "docs/paper.pdf.notes.json"))).toBe(false);
+        expect(
+          yield* workspaceFileSystem.deleteFile({ cwd, relativePath: "docs/paper.pdf.notes.json" }),
+        ).toEqual({ relativePath: "docs/paper.pdf.notes.json", deleted: false });
+
+        const folder = yield* workspaceFileSystem
+          .deleteFile({ cwd, relativePath: "docs" })
+          .pipe(Effect.flip);
+        expect(folder).toBeInstanceOf(WorkspaceFileSystem.WorkspaceFileSystemOperationError);
+        expect(yield* fileSystem.exists(path.join(cwd, "docs"))).toBe(true);
+
+        const outsideDir = yield* makeTempDir;
+        const outside = yield* workspaceFileSystem
+          .deleteFile({ cwd, relativePath: path.join(outsideDir, "x.md") })
+          .pipe(Effect.flip);
+        expect(outside).toBeInstanceOf(WorkspacePaths.WorkspacePathOutsideRootError);
+      }),
+    );
+  });
 });

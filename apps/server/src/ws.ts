@@ -78,6 +78,7 @@ import {
   ProjectSearchContentsError,
   ProjectSearchEntriesError,
   ProjectWriteFileError,
+  ProjectDeleteFileError,
   ProjectMutationError,
   ProviderUploadFeedbackError,
   ProviderSetupError,
@@ -2985,6 +2986,18 @@ export const layerWsRpc = (
             Effect.mapError(
               (cause) =>
                 new ProjectWriteFileError({
+                  cwd: input.cwd,
+                  relativePath: input.relativePath,
+                  ...projectFileFailureContext(cause),
+                  cause,
+                }),
+            ),
+          ),
+        [WS_METHODS.projectsDeleteFile]: (input) =>
+          workspaceFileSystem.deleteFile(input).pipe(
+            Effect.mapError(
+              (cause) =>
+                new ProjectDeleteFileError({
                   cwd: input.cwd,
                   relativePath: input.relativePath,
                   ...projectFileFailureContext(cause),
