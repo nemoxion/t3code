@@ -75,3 +75,31 @@ it("sends Save to the server and Save As to a browser download, accepting only i
   expect(downloadedName).toBe("main.pdf");
   expect(refresh).toHaveBeenCalledTimes(1);
 });
+
+it("keeps a cross-origin viewer load from crashing the thread", async () => {
+  await using screen = await render(
+    <PdfcraftViewer
+      threadRef={{
+        environmentId: EnvironmentId.make("hydra"),
+        threadId: ThreadId.make("pdf-test"),
+      }}
+      src={`${location.origin}/api/assets/signed/main.pdf`}
+      title="main.pdf"
+      documentKey="1"
+    />,
+  );
+  const frame = screen.container.querySelector("iframe")!;
+  using _blocked = vi.spyOn(frame, "contentWindow", "get").mockReturnValue(
+    new Proxy({} as Window, {
+      get() {
+        throw new DOMException("Blocked cross-origin frame", "SecurityError");
+      },
+    }),
+  );
+  await act(async () => {
+    frame.dispatchEvent(new Event("load"));
+  });
+  expect(screen.container.querySelector('[role="alert"]')?.textContent).toContain(
+    "PDFCraft could not load on this origin",
+  );
+});

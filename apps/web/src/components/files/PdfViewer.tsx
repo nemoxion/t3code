@@ -1,3 +1,9 @@
+import { PdfCommentMark } from "./PdfCommentMark";
+import type { ScopedThreadRef } from "@t3tools/contracts";
+import * as Schema from "effect/Schema";
+import { useLocalStorage } from "~/hooks/useLocalStorage";
+import { useRightPanelStore } from "~/rightPanelStore";
+import { usePdfReview } from "./usePdfReview";
 import {
   useEffect,
   useEffectEvent,
@@ -7,7 +13,15 @@ import {
   type CSSProperties,
 } from "react";
 import { TextLayer, type PDFDocumentProxy } from "pdfjs-dist";
-import { ChevronDownIcon, ChevronUpIcon, MinusIcon, PlusIcon, ScanIcon } from "lucide-react";
+import {
+  ChevronDownIcon,
+  ChevronUpIcon,
+  MinusIcon,
+  PlusIcon,
+  ScanIcon,
+  MoonIcon,
+  MessageSquareIcon,
+} from "lucide-react";
 import { Input } from "~/components/ui/input";
 import { observeResize } from "~/lib/observeResize";
 import { FileSurfaceAction, FileSurfaceFailure, FileSurfaceLoading } from "./fileSurfaceChrome";
@@ -16,7 +30,7 @@ import { openPdf } from "./pdfDocument";
 import {
   currentPdfPage,
   pdfFindIncludes,
-  pdfFindMatchRuns,
+  pdfFindMatchRanges,
   pdfPageOffsets,
   pdfPageScrollTop,
   pdfPageText,
@@ -29,11 +43,15 @@ import {
 } from "./pdfLayout";
 import "./pdfViewer.css";
 
+const decodeSource = Schema.decodeUnknownSync(
+  Schema.Struct({ path: Schema.String, line: Schema.Number }),
+);
+
 const MAX_PAGES = 2000;
 const MAX_FIND_TEXT = 4 * 1024 * 1024;
 
 const MAX_POSITIONS = 50;
-type PdfPosition = PdfViewState & { width: number; ratios: readonly number[] };
+type PdfPosition = PdfViewState & { width: number };
 // Thread switches unmount the preview; retain only the most recent documents.
 const positions = new Map<string, PdfPosition>();
 
@@ -49,6 +67,7 @@ function PdfPage(props: {
   index: number;
   width: number;
   query: string;
+  dark: boolean;
   onSize: (index: number, ratio: number) => void;
   onError: (error: string) => void;
 }) {
@@ -108,22 +127,48 @@ function PdfPage(props: {
   useEffect(() => {
     const node = text.current;
     if (!node) return;
+    const highlights = CSS.highlights;
+    if (!highlights) return;
+    const painted: Range[] = [];
+    const clear = () => {
+      for (const range of painted.splice(0)) highlights.get("pdf-find")?.delete(range);
+    };
     const mark = () => {
+      clear();
       const elements = Array.from(node.querySelectorAll('span[role="presentation"], br'));
-      const hits = pdfFindMatchRuns(
+      const ranges = pdfFindMatchRanges(
         elements.map((element) => (element.tagName === "BR" ? "\n" : (element.textContent ?? ""))),
         props.query,
       );
-      elements.forEach((element, index) => element.classList.toggle("pdf-find-match", hits[index]));
+      if (!ranges.length) return;
+      const set = highlights.get("pdf-find") ?? new Highlight();
+      highlights.set("pdf-find", set);
+      for (const { run, start, end } of ranges) {
+        const text = elements[run]?.firstChild;
+        if (!(text instanceof Text)) continue;
+        const range = new Range();
+        range.setStart(text, Math.min(start, text.length));
+        range.setEnd(text, Math.min(end, text.length));
+        set.add(range);
+        painted.push(range);
+      }
     };
     mark();
     const observer = new MutationObserver(mark);
     observer.observe(node, { childList: true, subtree: true });
-    return () => observer.disconnect();
+    return () => {
+      observer.disconnect();
+      clear();
+    };
   }, [props.query]);
   return (
     <>
-      <canvas ref={canvas} aria-label={`Page ${index + 1}`} className="block h-full w-full" />
+      <canvas
+        style={{ filter: props.dark ? "invert(1) hue-rotate(180deg)" : undefined }}
+        ref={canvas}
+        aria-label={`Page ${index + 1}`}
+        className="block h-full w-full"
+      />
       <div ref={text} data-pdf-text-layer />
     </>
   );
@@ -133,9 +178,18 @@ export default function PdfViewer(props: {
   src: string;
   title: string;
   positionKey?: string;
+  documentId?: string;
+  threadRef?: ScopedThreadRef | undefined;
   initialView?: PdfViewState;
   onViewChange?: (view: PdfViewState) => void;
 }) {
+  const [dark, setDark] = useLocalStorage("t3code:pdfjs-dark:v1", false, Schema.Boolean);
+  const review = usePdfReview(
+    props.documentId ?? props.positionKey ?? props.title,
+    props.threadRef,
+  );
+  const [sourceError, setSourceError] = useState<string | null>(null);
+  const searchingSource = useRef(false);
   const [savedPosition] = useState(() =>
     props.positionKey === undefined ? undefined : positions.get(props.positionKey),
   );
@@ -191,12 +245,10 @@ export default function PdfViewer(props: {
         if (controller.signal.aborted) return;
         setPageWidth(first.width);
         setRatios(
-          savedPosition?.ratios.length === document.numPages
-            ? savedPosition.ratios
-            : Array.from(
-                { length: document.numPages },
-                (_, index) => sizes[index] ?? first.height / first.width,
-              ),
+          Array.from(
+            { length: document.numPages },
+            (_, index) => sizes[index] ?? first.height / first.width,
+          ),
         );
         setPdf(document);
       })
@@ -211,12 +263,16 @@ export default function PdfViewer(props: {
       clearTimeout(timeout);
       void task?.destroy();
     };
-  }, [props.src, revision, initialPage, savedPosition]);
+  }, [props.src, revision, initialPage]);
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Measure the PDF viewport before paint and observe resizes for fit-width sizing and visible-page selection.
   useLayoutEffect(() => {
     const node = scroll.current;
     if (!node) return;
-    const update = () => setViewport({ width: node.clientWidth, height: node.clientHeight });
+    const update = () => {
+      // Background tabs have no layout; retain their last visible page geometry.
+      if (node.clientWidth === 0 || node.clientHeight === 0) return;
+      setViewport({ width: node.clientWidth, height: node.clientHeight });
+    };
     update();
     return observeResize(node, update);
   }, []);
@@ -236,7 +292,7 @@ export default function PdfViewer(props: {
   });
   const saveView = (node: HTMLDivElement, notify = true) => {
     const page = currentPdfPage(offsets, ratios.length, node.scrollTop);
-    if (!pdf) return;
+    if (!pdf || node.clientWidth === 0 || node.clientHeight === 0) return;
     const view = {
       page,
       offset: Math.max(0, node.scrollTop - (offsets[page]! - 16)),
@@ -246,7 +302,7 @@ export default function PdfViewer(props: {
     if (notify) props.onViewChange?.(view);
     if (props.positionKey !== undefined) {
       positions.delete(props.positionKey);
-      positions.set(props.positionKey, { ...view, width, ratios });
+      positions.set(props.positionKey, { ...view, width });
       const oldest = positions.keys().next();
       if (positions.size > MAX_POSITIONS && !oldest.done) positions.delete(oldest.value);
     }
@@ -289,6 +345,55 @@ export default function PdfViewer(props: {
     }
     saveView(node, anchor !== null);
   });
+  const zoomGesture = useRef({ scale, changeZoom });
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Hands the committed zoom and handler to native pinch listeners that outlive a render.
+  useEffect(() => {
+    zoomGesture.current = { scale, changeZoom };
+  });
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Touch pinch and ctrl+wheel (trackpad pinch) need non-passive native listeners to stop the browser zooming the page.
+  useEffect(() => {
+    const node = scroll.current;
+    if (!node) return;
+    const clamp = (value: number) => Math.min(PDF_MAX_ZOOM, Math.max(PDF_MIN_ZOOM, value));
+    const spread = (touches: TouchList) =>
+      Math.hypot(
+        touches[0]!.clientX - touches[1]!.clientX,
+        touches[0]!.clientY - touches[1]!.clientY,
+      );
+    let start: { distance: number; scale: number } | null = null;
+    const onTouchStart = (event: TouchEvent) => {
+      start =
+        event.touches.length === 2
+          ? { distance: spread(event.touches), scale: zoomGesture.current.scale }
+          : null;
+    };
+    const onTouchMove = (event: TouchEvent) => {
+      if (!start || event.touches.length !== 2 || start.distance === 0) return;
+      event.preventDefault();
+      zoomGesture.current.changeZoom(clamp(start.scale * (spread(event.touches) / start.distance)));
+    };
+    const onWheel = (event: WheelEvent) => {
+      if (!event.ctrlKey) return;
+      event.preventDefault();
+      const { scale: current, changeZoom: apply } = zoomGesture.current;
+      apply(clamp(current * Math.exp(-event.deltaY * 0.01)));
+    };
+    const end = () => {
+      start = null;
+    };
+    node.addEventListener("touchstart", onTouchStart, { passive: true });
+    node.addEventListener("touchmove", onTouchMove, { passive: false });
+    node.addEventListener("touchend", end);
+    node.addEventListener("touchcancel", end);
+    node.addEventListener("wheel", onWheel, { passive: false });
+    return () => {
+      node.removeEventListener("touchstart", onTouchStart);
+      node.removeEventListener("touchmove", onTouchMove);
+      node.removeEventListener("touchend", end);
+      node.removeEventListener("touchcancel", end);
+      node.removeEventListener("wheel", onWheel);
+    };
+  }, [scroll, zoomGesture]);
   const firstMatch = matches[0];
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Scroll to the first asynchronous search result after its measured page offsets have committed.
   useLayoutEffect(() => {
@@ -350,9 +455,6 @@ export default function PdfViewer(props: {
   return (
     <div className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden">
       <div className="flex min-h-10 shrink-0 flex-wrap items-center gap-1 border-b border-border/60 px-2 py-1 text-xs">
-        <span className="mr-auto px-1 tabular-nums" aria-live="polite">
-          {pdf ? `${current + 1} / ${pdf.numPages} page${pdf.numPages === 1 ? "" : "s"}` : "PDF"}
-        </span>
         <FileSurfaceAction
           label="Previous page"
           disabled={!pdf || current === 0}
@@ -367,6 +469,10 @@ export default function PdfViewer(props: {
         >
           <ChevronDownIcon className="size-3.5" />
         </FileSurfaceAction>
+        <span className="px-1 tabular-nums" aria-live="polite">
+          {pdf ? `${current + 1} / ${pdf.numPages} page${pdf.numPages === 1 ? "" : "s"}` : "PDF"}
+        </span>
+        <span aria-hidden="true" className="mx-1 h-4 w-px bg-border" />
         <FileSurfaceAction
           label="Zoom out"
           disabled={scale <= PDF_MIN_ZOOM}
@@ -393,6 +499,7 @@ export default function PdfViewer(props: {
         >
           <ScanIcon className="size-3.5" />
         </FileSurfaceAction>
+        <span aria-hidden="true" className="mx-1 h-4 w-px bg-border" />
         <div className="w-28">
           <Input
             ref={find}
@@ -428,14 +535,29 @@ export default function PdfViewer(props: {
             </FileSurfaceAction>
           </>
         ) : null}
+        <span className="ml-auto" />
+        <FileSurfaceAction label="Dark reading mode" pressed={dark} onPress={() => setDark(!dark)}>
+          <MoonIcon className="size-3.5" />
+        </FileSurfaceAction>
+        <FileSurfaceAction label="PDF comments" pressed={review.open} onPress={review.toggle}>
+          <MessageSquareIcon className="size-3.5" />
+        </FileSurfaceAction>
       </div>
+      {review.panel}
+      {sourceError ? (
+        <p role="alert" className="px-3 py-1 text-xs">
+          {sourceError}
+        </p>
+      ) : null}
       <div
         ref={scroll}
         role="region"
         aria-label={props.title}
         tabIndex={0}
-        className="relative min-h-0 min-w-0 w-full flex-1 overflow-auto scrollbar-gutter-stable bg-muted/40"
+        className="relative min-h-0 min-w-0 w-full flex-1 touch-pan-x touch-pan-y overflow-auto scrollbar-gutter-stable bg-muted/40"
         onScroll={(event) => {
+          if (event.currentTarget.clientWidth === 0 || event.currentTarget.clientHeight === 0)
+            return;
           const top = event.currentTarget.scrollTop;
           setScrollTop(top);
           saveView(event.currentTarget);
@@ -470,6 +592,72 @@ export default function PdfViewer(props: {
             {visible.map(({ index, ratio }) => (
               <div
                 key={index}
+                data-pdf-page={index + 1}
+                onPointerUp={(event) => {
+                  if (
+                    event.button !== 0 ||
+                    (event.target instanceof Element &&
+                      event.target.closest("[data-pdf-comment-mark]"))
+                  )
+                    return;
+                  const rect = event.currentTarget.getBoundingClientRect();
+                  const point = {
+                    page: index + 1,
+                    fx: (event.clientX - rect.left) / rect.width,
+                    fy: (event.clientY - rect.top) / rect.height,
+                  };
+                  if (event.ctrlKey || event.metaKey) {
+                    if (!props.threadRef || searchingSource.current) return;
+                    searchingSource.current = true;
+                    setSourceError(null);
+                    const thread = props.threadRef;
+                    void (async () => {
+                      const response = await fetch(new URL("/api/synctex/inverse", props.src), {
+                        method: "POST",
+                        credentials: "include",
+                        headers: { "Content-Type": "application/json" },
+                        body: JSON.stringify({ assetUrl: props.src, ...point }),
+                      });
+                      if (!response.ok) throw new Error(await response.text());
+                      const result = decodeSource(await response.json());
+                      useRightPanelStore.getState().openFile(thread, result.path, result.line);
+                    })()
+                      .catch((cause: unknown) =>
+                        setSourceError(cause instanceof Error ? cause.message : String(cause)),
+                      )
+                      .finally(() => {
+                        searchingSource.current = false;
+                      });
+                    return;
+                  }
+                  if (!review.open) return;
+                  const selection = window.getSelection();
+                  const text =
+                    selection?.anchorNode &&
+                    selection.focusNode &&
+                    event.currentTarget.contains(selection.anchorNode) &&
+                    event.currentTarget.contains(selection.focusNode)
+                      ? selection.toString().slice(0, 8000)
+                      : "";
+                  const rects =
+                    text && selection?.rangeCount
+                      ? Array.from(selection.getRangeAt(0).getClientRects())
+                          .filter((box) => box.width > 0 && box.height > 0)
+                          .map((box) => ({
+                            x: (box.left - rect.left) / rect.width,
+                            y: (box.top - rect.top) / rect.height,
+                            width: box.width / rect.width,
+                            height: box.height / rect.height,
+                          }))
+                      : [];
+                  review.select({
+                    ...point,
+                    text,
+                    rects: Array.from(
+                      new Map(rects.map((box) => [JSON.stringify(box), box])).values(),
+                    ),
+                  });
+                }}
                 className="absolute bg-white shadow-sm"
                 style={
                   {
@@ -481,11 +669,46 @@ export default function PdfViewer(props: {
                   } as CSSProperties
                 }
               >
+                {review.draftAnchor?.page === index + 1 &&
+                  (review.draftAnchor.rects?.length
+                    ? review.draftAnchor.rects
+                    : [
+                        {
+                          x: review.draftAnchor.fx,
+                          y: review.draftAnchor.fy,
+                          width: 0.025,
+                          height: 0.02,
+                        },
+                      ]
+                  ).map((rect) => (
+                    <span
+                      key={JSON.stringify(rect)}
+                      data-pdf-comment-selection
+                      style={{
+                        left: rect.x * 100 + "%",
+                        top: rect.y * 100 + "%",
+                        width: rect.width * 100 + "%",
+                        height: rect.height * 100 + "%",
+                      }}
+                    />
+                  ))}
+                {review.notes
+                  .filter((note) => note.page === index + 1)
+                  .map((note) => (
+                    <PdfCommentMark
+                      key={note.id}
+                      note={note}
+                      active={review.activeNoteId === note.id}
+                      onEdit={() => review.edit(note)}
+                      onDelete={() => review.remove(note.id)}
+                    />
+                  ))}
                 <PdfPage
                   document={pdf}
                   index={index}
                   width={width}
                   query={query}
+                  dark={dark}
                   onSize={onSize}
                   onError={setError}
                 />

@@ -422,6 +422,17 @@ On web and desktop, HTML and PDF files open as rendered pages. Switch an HTML
 file to source view to read its markup; a link to a specific line opens source
 automatically. HTML previews cannot access your T3 Code session.
 
+PDFs support search, zoom, and dark reading mode, and retain their reading position
+when the file is rebuilt. Ctrl/Cmd-click a page to jump to its LaTeX source when
+the server has SyncTeX installed and the matching `.synctex.gz` beside the PDF.
+
+Toggle PDF comments to keep the prompt panel open. Select text and start typing to
+highlight it yellow, or click a page to place a note. Click a mark to read, edit, or
+delete its comment. Comments
+are stored in this browser, separately from the PDF. In a thread, use **Send comments
+to agent** to send pending notes with their page and selected text. After a successful send, the delivered notes and highlights are removed. Failed sends keep them for retry. Page markers keep their original positions
+when the PDF is rebuilt; they do not track changes to the text.
+
 The file viewer recognizes images, HTML, and PDF files by their filename extension,
 including filenames or folders containing `#` or `?`.
 

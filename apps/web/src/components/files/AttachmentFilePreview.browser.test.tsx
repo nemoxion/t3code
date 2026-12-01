@@ -1515,19 +1515,20 @@ it("checks an open workspace PDF for external changes without an agent turn", as
 
 it("keeps a workspace PDF open across URL renewals and reloads it when the file changes", async () => {
   const { WorkspaceBrowserPreview } = await import("./FilePreviewPanel");
-  using _native = vi.spyOn(navigator, "pdfViewerEnabled", "get").mockReturnValue(true);
-  const original = URL.createObjectURL(new Blob(["%PDF-1.4"], { type: "application/pdf" }));
-  const edited = URL.createObjectURL(new Blob(["%PDF-1.4 edited"], { type: "application/pdf" }));
+  const original = URL.createObjectURL(planningPdf());
+  const edited = URL.createObjectURL(planningPdf(undefined, 500));
   const preview = (mutation: string) => (
-    <WorkspaceBrowserPreview
-      environmentId={EnvironmentId.make("test")}
-      threadRef={{ environmentId: EnvironmentId.make("test"), threadId: ThreadId.make("test") }}
-      draft={false}
-      workspaceRoot="/repo"
-      absolutePath="/repo/planning.pdf"
-      title="Planning PDF"
-      workspaceMutationId={mutation}
-    />
+    <div className="flex h-[600px] w-[320px]">
+      <WorkspaceBrowserPreview
+        environmentId={EnvironmentId.make("test")}
+        threadRef={{ environmentId: EnvironmentId.make("test"), threadId: ThreadId.make("test") }}
+        draft={false}
+        workspaceRoot="/repo"
+        absolutePath="/repo/planning.pdf"
+        title="Planning PDF"
+        workspaceMutationId={mutation}
+      />
+    </div>
   );
   assetUrlState.mockReturnValue({
     _tag: "Success",
@@ -1536,9 +1537,14 @@ it("keeps a workspace PDF open across URL renewals and reloads it when the file 
     fileRevision: "one",
   });
   try {
+    pdfOpens.length = 0;
+    const firstLoad = nextPdfLoad();
     await using screen = await render(preview("first"));
-    const opened = screen.container.querySelector("iframe");
-    expect(opened?.src.startsWith(original)).toBe(true);
+    await firstLoad;
+    const viewer = () =>
+      screen.container.querySelector('[role="region"][aria-label="Planning PDF"]');
+    const opened = viewer();
+    expect(opened).not.toBeNull();
 
     // An agent command renews the signed URL but leaves the file alone.
     assetUrlState.mockReturnValue({
@@ -1549,18 +1555,19 @@ it("keeps a workspace PDF open across URL renewals and reloads it when the file 
     });
     await screen.rerender(preview("second"));
     expect(assetUrlState).toHaveBeenLastCalledWith(expect.anything(), expect.anything(), "second");
-    expect(screen.container.querySelector("iframe")).toBe(opened);
+    expect(viewer()).toBe(opened);
 
     assetUrlState.mockReturnValue({
       _tag: "Success",
-      url: edited,
+      url: `${edited}#edited`,
       expiresAt: 0,
       fileRevision: "two",
     });
+    const editedLoad = nextPdfLoad();
     await screen.rerender(preview("third"));
-    const reloaded = screen.container.querySelector("iframe");
-    expect(reloaded).not.toBe(opened);
-    expect(reloaded?.src.startsWith(edited)).toBe(true);
+    await editedLoad;
+    expect(viewer()).not.toBeNull();
+    expect(viewer()).not.toBe(opened);
 
     // Servers without revisions hold the preview back until a fresh grant arrives.
     assetUrlState.mockReturnValue({
@@ -1570,10 +1577,12 @@ it("keeps a workspace PDF open across URL renewals and reloads it when the file 
       waiting: true,
     });
     await screen.rerender(preview("fourth"));
-    expect(screen.container.querySelector("iframe")).toBeNull();
-    assetUrlState.mockReturnValue({ _tag: "Success", url: original, expiresAt: 0 });
+    expect(viewer()).toBeNull();
+    assetUrlState.mockReturnValue({ _tag: "Success", url: `${original}#final`, expiresAt: 0 });
+    const finalLoad = nextPdfLoad();
     await screen.rerender(preview("fourth"));
-    expect(screen.container.querySelector("iframe")?.src.startsWith(original)).toBe(true);
+    await finalLoad;
+    expect(viewer()).not.toBeNull();
   } finally {
     URL.revokeObjectURL(original);
     URL.revokeObjectURL(edited);

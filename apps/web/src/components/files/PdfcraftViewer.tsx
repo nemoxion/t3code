@@ -43,11 +43,17 @@ export default function PdfcraftViewer(props: {
     if (!ready || !props.threadRef) return;
     const window = frame.current?.contentWindow as CraftWindow | null;
     if (!window) return;
+    let document: Document;
+    try {
+      document = window.document;
+    } catch {
+      return;
+    }
     let disposed = false;
     let searching = false;
     const click = (event: PointerEvent) => {
       if (!(event.ctrlKey || event.metaKey) || event.button !== 0 || searching) return;
-      const canvas = window.document.querySelector("canvas");
+      const canvas = document.querySelector("canvas");
       if (!canvas || event.target !== canvas) return;
       event.preventDefault();
       event.stopImmediatePropagation();
@@ -82,10 +88,10 @@ export default function PdfcraftViewer(props: {
           searching = false;
         });
     };
-    window.addEventListener("pointerdown", click, true);
+    document.addEventListener("pointerdown", click, true);
     return () => {
       disposed = true;
-      window.removeEventListener("pointerdown", click, true);
+      document.removeEventListener("pointerdown", click, true);
     };
   }, [ready, props.src, props.threadRef]);
 
@@ -255,7 +261,17 @@ export default function PdfcraftViewer(props: {
       {error ? (
         <div role="alert" className="flex items-center gap-2 px-3 py-2 text-xs">
           <span>{error}</span>
-          <Button size="xs" variant="outline" onClick={() => setRetry((value) => value + 1)}>
+          <Button
+            size="xs"
+            variant="outline"
+            onClick={() => {
+              if (!ready && frame.current) {
+                frame.current.src = "/pdfcraft/index.html?host=parent&control";
+              } else {
+                setRetry((value) => value + 1);
+              }
+            }}
+          >
             Retry
           </Button>
         </div>
@@ -265,7 +281,20 @@ export default function PdfcraftViewer(props: {
         ref={frame}
         src="/pdfcraft/index.html?host=parent&control"
         title={`${props.title} (PDFCraft)`}
-        onLoad={() => setReady(true)}
+        onLoad={() => {
+          configured.current = false;
+          loadedKey.current = null;
+          try {
+            const document = frame.current?.contentWindow?.document;
+            if (!document) return;
+            setError(null);
+            setReady(true);
+            setRetry((value) => value + 1);
+          } catch {
+            setReady(false);
+            setError("PDFCraft could not load on this origin. Switch to PDF.js to read this file.");
+          }
+        }}
         className="min-h-0 w-full flex-1 border-0"
       />
     </div>

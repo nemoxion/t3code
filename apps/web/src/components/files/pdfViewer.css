@@ -47,6 +47,35 @@
 [data-pdf-text-layer] ::selection {
   background: #4a90e266;
 }
-[data-pdf-text-layer] .pdf-find-match {
-  background: #ffc80066;
+::highlight(pdf-find) {
+  background-color: #ffc80066;
+}
+
+button[data-pdf-comment-mark] {
+  position: absolute;
+  z-index: 10;
+  border: 0;
+  padding: 0;
+  background: #ffc8002e;
+  cursor: pointer;
+}
+button[data-pdf-comment-mark]:focus-visible {
+  outline: 2px solid var(--primary);
+}
+
+button[data-pdf-comment-mark][data-active] {
+  outline: 1px solid #4a90e2;
+  outline-offset: 1px;
+}
+
+[data-pdf-comment-selection] {
+  position: absolute;
+  z-index: 10;
+  pointer-events: none;
+  outline: 1px solid #4a90e2;
+  outline-offset: 1px;
+}
+
+[data-pdf-comment-panel] textarea {
+  resize: none;
 }

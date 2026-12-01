@@ -79,23 +79,30 @@ function foldQuotes(text: string) {
 
 /**
  * Lowercased search text with each whitespace run, line ends included, read as one space, and a
- * hyphen that ends a line between letters dropped, as pdf.js's own find does. `owner` maps each
- * character back to the run it came from.
+ * hyphen that ends a line between letters dropped, as pdf.js's own find does. `owner` and `offset`
+ * map each character back to its run and its position in that run.
  */
 function pdfFindText(runs: readonly string[]) {
-  const chars = runs.flatMap((run, index) =>
-    Array.from(foldQuotes(run.toLowerCase()), (char) => ({ char, run: index })),
-  );
+  const chars = runs.flatMap((run, index) => {
+    let pos = 0;
+    return Array.from(foldQuotes(run.toLowerCase()), (char) => {
+      const entry = { char, run: index, pos };
+      pos += char.length;
+      return entry;
+    });
+  });
   let text = "";
   let last = "";
   const owner: number[] = [];
+  const offset: number[] = [];
   for (let index = 0; index < chars.length; index++) {
-    const { char, run } = chars[index]!;
+    const { char, run, pos } = chars[index]!;
     if (/\s/.test(char)) {
       if (!text.endsWith(" ")) {
         text += " ";
         last = " ";
         owner.push(run);
+        offset.push(pos);
       }
     } else if (
       char === "-" &&
@@ -107,10 +114,13 @@ function pdfFindText(runs: readonly string[]) {
     } else {
       text += char;
       last = char;
-      for (let unit = 0; unit < char.length; unit++) owner.push(run);
+      for (let unit = 0; unit < char.length; unit++) {
+        owner.push(run);
+        offset.push(pos + unit);
+      }
     }
   }
-  return { text, owner };
+  return { text, owner, offset };
 }
 
 /** Whether a page's text holds the query, under the same rules as `pdfFindMatchRuns`, without
@@ -124,17 +134,25 @@ export function pdfFindIncludes(text: string, query: string) {
     .includes(needle);
 }
 
-/** Which text runs hold part of a case-insensitive match, when pdf.js splits words across spans. */
-export function pdfFindMatchRuns(runs: readonly string[], query: string) {
-  const { text, owner } = pdfFindText(runs);
+/** The character range of each text run covered by a case-insensitive match, when pdf.js splits words across spans. */
+export function pdfFindMatchRanges(runs: readonly string[], query: string) {
+  const { text, owner, offset } = pdfFindText(runs);
   const needle = foldQuotes(query.toLowerCase()).replace(/\s+/g, " ");
-  const hits = runs.map(() => false);
-  if (!needle.trim()) return hits;
+  const ranges: { run: number; start: number; end: number }[] = [];
+  if (!needle.trim()) return ranges;
   for (
     let match = text.indexOf(needle);
     match !== -1;
     match = text.indexOf(needle, match + needle.length)
-  )
-    for (let index = match; index < match + needle.length; index++) hits[owner[index]!] = true;
-  return hits;
+  ) {
+    const spans = new Map<number, { start: number; end: number }>();
+    for (let index = match; index < match + needle.length; index++) {
+      const span = spans.get(owner[index]!);
+      const at = offset[index]!;
+      if (span) span.end = at + 1;
+      else spans.set(owner[index]!, { start: at, end: at + 1 });
+    }
+    for (const [run, span] of spans) ranges.push({ run, ...span });
+  }
+  return ranges;
 }

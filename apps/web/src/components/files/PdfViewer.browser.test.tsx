@@ -1,5 +1,9 @@
+import { useRightPanelStore } from "~/rightPanelStore";
+import { randomUUID } from "~/lib/utils";
+import { EnvironmentId, ThreadId } from "@t3tools/contracts";
+import { PdfCommentChatContext } from "./PdfCommentChatContext";
 import { expect, it, vi } from "vite-plus/test";
-import { render } from "../../../test/render";
+import { act, render } from "../../../test/render";
 import "~/index.css";
 
 // Vite serves the worker module through its transform with an inline source map (6.8 MB for
@@ -103,9 +107,9 @@ it("fits the width, then finds split and rotated text and jumps to its page", as
     await find.fill("quarterly outlook");
     await expect.element(screen.getByRole("status")).toHaveTextContent("1/1");
     await vi.waitFor(() =>
-      expect(
-        Array.from(region.querySelectorAll(".pdf-find-match"), (span) => span.textContent),
-      ).toEqual(["Quarter", "ly outlook"]),
+      expect(Array.from(CSS.highlights.get("pdf-find") ?? [], (range) => range.toString())).toEqual(
+        ["Quarter", "ly outlook"],
+      ),
     );
 
     await find.fill("budget");
@@ -176,12 +180,11 @@ it("jumps to the first hit while still counting and keeps later manual navigatio
 });
 
 it("restores page, within-page offset and zoom after a document revision", async () => {
-  using _nativePdf = vi.spyOn(navigator, "pdfViewerEnabled", "get").mockReturnValue(false);
   const url = URL.createObjectURL(testPdf());
-  const viewer = (mount: number, positionKey: string) => (
+  const viewer = (mount: number, positionKey: string, src = url) => (
     <div className="flex h-[300px] w-[320px]">
       <BrowserDocumentFrame
-        src={url}
+        src={src}
         title="Restored PDF"
         pdf
         documentKey={`${positionKey}:${mount}`}
@@ -205,6 +208,7 @@ it("restores page, within-page offset and zoom after a document revision", async
     await vi.waitFor(() => expect(region().scrollTop).toBeCloseTo(top, 0));
     const zoom = screen.container.textContent!.match(/\d+%/)![0];
 
+    await screen.rerender(<div>Rebuilding PDF…</div>);
     await screen.rerender(viewer(2, "restore:a"));
     await expect.element(screen.getByText("2 / 2 pages")).toBeVisible();
     await vi.waitFor(() => expect(region().scrollTop).toBeCloseTo(top, 0));
@@ -225,9 +229,207 @@ it("restores page, within-page offset and zoom after a document revision", async
       expect(region().scrollTop).toBeCloseTo(fitTop, 0);
     });
 
+    const shorter = URL.createObjectURL(
+      testPdf([{ box: "0 0 612 792", rotate: 0, text: "BT /F1 24 Tf 30 700 Td (Rebuilt) Tj ET" }]),
+    );
+    try {
+      await screen.rerender(viewer(4, "restore:a", shorter));
+      await expect.element(screen.getByText("1 / 1 page")).toBeVisible();
+      await vi.waitFor(() => expect(region().scrollTop).toBeGreaterThan(0));
+    } finally {
+      URL.revokeObjectURL(shorter);
+    }
+
     await screen.rerender(viewer(4, "restore:b"));
     await expect.element(screen.getByText("1 / 2 pages")).toBeVisible();
     await expect.element(screen.getByText("Fit width")).toBeVisible();
+  } finally {
+    URL.revokeObjectURL(url);
+  }
+});
+
+it("places PDF comments, retries delivery, and removes delivered highlights", async () => {
+  setup(0);
+  const url = URL.createObjectURL(testPdf());
+  const send = vi
+    .fn<(text: string) => Promise<void>>()
+    .mockRejectedValueOnce(new Error("Offline"))
+    .mockResolvedValue();
+  const threadRef = {
+    environmentId: EnvironmentId.make("review-test"),
+    threadId: ThreadId.make(randomUUID()),
+  };
+  try {
+    await using screen = await render(
+      <PdfCommentChatContext value={{ threadRef, send }}>
+        <div style={{ width: 700, height: 600, display: "flex" }}>
+          <PdfViewer
+            src={url}
+            title="paper.pdf"
+            documentId="/work/paper.pdf"
+            threadRef={threadRef}
+          />
+        </div>
+      </PdfCommentChatContext>,
+    );
+    await vi.waitFor(() => expect(screen.container.querySelector("canvas")).not.toBeNull());
+    if (
+      screen
+        .getByRole("button", { name: "PDF comments", exact: true })
+        .element()
+        .getAttribute("aria-pressed") !== "true"
+    ) {
+      await screen.getByRole("button", { name: "PDF comments", exact: true }).click();
+    }
+    const canvas = screen.container.querySelector("canvas")!;
+    await vi.waitFor(() =>
+      expect(screen.container.querySelector("[data-pdf-text-layer] span")).not.toBeNull(),
+    );
+    await act(async () => {
+      const text = screen.container.querySelector("[data-pdf-text-layer] span")!;
+      const range = document.createRange();
+      range.selectNodeContents(text);
+      window.getSelection()!.removeAllRanges();
+      window.getSelection()!.addRange(range);
+      const rect = canvas.getBoundingClientRect();
+      canvas.dispatchEvent(
+        new PointerEvent("pointerup", {
+          bubbles: true,
+          button: 0,
+          clientX: rect.left + rect.width / 2,
+          clientY: rect.top + rect.height / 2,
+        }),
+      );
+    });
+    await screen.getByRole("textbox", { name: "PDF comment", exact: true }).click();
+    expect(screen.container.querySelector("[data-pdf-comment-selection]")).not.toBeNull();
+    expect(screen.container.querySelector("button[data-pdf-comment-mark]")).toBeNull();
+    await screen
+      .getByRole("textbox", { name: "PDF comment", exact: true })
+      .fill("Explain this result");
+    expect(screen.container.querySelector("[data-pdf-comment-selection]")).toBeNull();
+
+    await screen.getByRole("button", { name: "Send 1 comment(s) to agent", exact: true }).click();
+    await expect.element(screen.getByRole("alert")).toHaveTextContent("Offline");
+    await screen.getByRole("button", { name: "Comment: Explain this result", exact: true }).click();
+    await expect
+      .element(screen.getByRole("button", { name: "Edit comment", exact: true }))
+      .toBeVisible();
+    await screen.getByRole("textbox", { name: "PDF comment", exact: true }).click();
+    await expect
+      .element(screen.getByRole("button", { name: "Edit comment", exact: true }))
+      .not.toBeInTheDocument();
+    await screen.getByRole("button", { name: "Comment: Explain this result", exact: true }).click();
+    await screen.getByRole("button", { name: "Edit comment", exact: true }).click();
+    await screen
+      .getByRole("textbox", { name: "PDF comment", exact: true })
+      .fill("Revised feedback");
+    await expect
+      .element(screen.getByRole("button", { name: "Send 1 comment(s) to agent", exact: true }))
+      .toBeEnabled();
+    await screen.getByRole("button", { name: "Comment: Revised feedback", exact: true }).click();
+    await screen.getByRole("button", { name: "Delete comment", exact: true }).click();
+    await expect
+      .element(screen.getByRole("button", { name: "Send 0 comment(s) to agent", exact: true }))
+      .toBeDisabled();
+    await screen.getByRole("textbox", { name: "PDF comment", exact: true }).fill("Final feedback");
+    await screen.getByRole("button", { name: "Send 1 comment(s) to agent", exact: true }).click();
+    await expect
+      .element(screen.getByRole("button", { name: "Send 0 comment(s) to agent", exact: true }))
+      .toBeDisabled();
+    expect(screen.container.querySelector("button[data-pdf-comment-mark]")).toBeNull();
+    expect(send).toHaveBeenCalledTimes(2);
+    expect(send.mock.calls[1]![0]).toContain("Final feedback");
+  } finally {
+    URL.revokeObjectURL(url);
+  }
+});
+
+it("resolves a Ctrl-click through SyncTeX using page coordinates at the displayed zoom", async () => {
+  setup(0);
+  const bytes = await testPdf().arrayBuffer();
+  using request = vi
+    .spyOn(window, "fetch")
+    .mockImplementation(async (url) =>
+      String(url).includes("/api/synctex/inverse")
+        ? new Response(JSON.stringify({ path: "/work/paper.tex", line: 42 }))
+        : new Response(bytes),
+    );
+  using open = vi.spyOn(useRightPanelStore.getState(), "openFile").mockImplementation(() => {});
+  const threadRef = {
+    environmentId: EnvironmentId.make("synctex-test"),
+    threadId: ThreadId.make("source"),
+  };
+  await using screen = await render(
+    <div style={{ width: 700, height: 600, display: "flex" }}>
+      <PdfViewer
+        src={`${location.origin}/api/assets/paper.pdf`}
+        title="source.pdf"
+        threadRef={threadRef}
+      />
+    </div>,
+  );
+  await vi.waitFor(() => expect(screen.container.querySelector("canvas")).not.toBeNull());
+  const canvas = screen.container.querySelector("canvas")!;
+  await act(async () => {
+    const rect = canvas.getBoundingClientRect();
+    canvas.dispatchEvent(
+      new PointerEvent("pointerup", {
+        bubbles: true,
+        button: 0,
+        ctrlKey: true,
+        clientX: rect.left + rect.width / 4,
+        clientY: rect.top + rect.height / 2,
+      }),
+    );
+  });
+  await vi.waitFor(() => expect(open).toHaveBeenCalledWith(threadRef, "/work/paper.tex", 42));
+  const call = request.mock.calls.find(([url]) => String(url).includes("/api/synctex/inverse"))!;
+  expect(JSON.parse(String(call[1]?.body))).toEqual({
+    assetUrl: `${location.origin}/api/assets/paper.pdf`,
+    page: 1,
+    fx: 0.25,
+    fy: 0.5,
+  });
+});
+
+it("retains the reading position while its mounted PDF tab is hidden", async () => {
+  setup(0);
+  const url = URL.createObjectURL(testPdf());
+  const view = (hidden: boolean) => (
+    <div style={{ display: hidden ? "none" : "flex", width: 500, height: 300 }}>
+      <PdfViewer src={url} title="Background PDF" />
+    </div>
+  );
+  try {
+    await using screen = await render(view(false));
+    await expect.element(screen.getByText("1 / 2 pages")).toBeVisible();
+    await screen.getByRole("button", { name: "Next page", exact: true }).click();
+    await expect.element(screen.getByText("2 / 2 pages")).toBeVisible();
+    const region = screen.getByRole("region", { name: "Background PDF" }).element();
+    const top = region.scrollTop;
+    const canvas = region.querySelector("canvas")!;
+    const canvasWidth = canvas.width;
+    let hidden!: () => void;
+    const observed = new Promise<void>((resolve) => {
+      hidden = resolve;
+    });
+    const observer = new ResizeObserver((entries) => {
+      if (entries.some((entry) => entry.contentRect.width === 0)) hidden();
+    });
+    observer.observe(region);
+    try {
+      await screen.rerender(view(true));
+      await act(async () => {
+        await observed;
+      });
+      expect(canvas.width).toBe(canvasWidth);
+      await screen.rerender(view(false));
+      await expect.element(screen.getByText("2 / 2 pages")).toBeVisible();
+      await vi.waitFor(() => expect(region.scrollTop).toBeCloseTo(top, 0));
+    } finally {
+      observer.disconnect();
+    }
   } finally {
     URL.revokeObjectURL(url);
   }

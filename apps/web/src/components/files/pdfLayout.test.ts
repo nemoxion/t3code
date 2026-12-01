@@ -2,7 +2,7 @@ import { describe, expect, it } from "vite-plus/test";
 import {
   currentPdfPage,
   pdfFindIncludes,
-  pdfFindMatchRuns,
+  pdfFindMatchRanges,
   pdfPageOffsets,
   pdfPageScrollTop,
   pdfPageText,
@@ -98,44 +98,39 @@ describe("pdfPageText", () => {
   });
 });
 
-describe("pdfFindMatchRuns", () => {
-  it("highlights every run a match spans when a word is split across spans", () => {
-    expect(pdfFindMatchRuns(["Quarter", "ly outlook", " for Q3"], "quarterly OUTLOOK")).toEqual([
-      true,
-      true,
-      false,
+const marked = (runs: string[], query: string) =>
+  pdfFindMatchRanges(runs, query).map(({ run, start, end }) => runs[run]!.slice(start, end));
+
+describe("pdfFindMatchRanges", () => {
+  it("marks only the matched text in each run a match spans", () => {
+    expect(marked(["Quarter", "ly outlook", " for Q3"], "quarterly OUTLOOK")).toEqual([
+      "Quarter",
+      "ly outlook",
     ]);
+    expect(marked(["Q3 quarterly outlook for all"], "outlook")).toEqual(["outlook"]);
   });
 
-  it("highlights each separate match", () => {
-    expect(pdfFindMatchRuns(["risk", " and ", "budget", " ", "Risk"], "risk")).toEqual([
-      true,
-      false,
-      false,
-      false,
-      true,
-    ]);
+  it("marks each separate match", () => {
+    expect(marked(["risk", " and ", "budget", " ", "Risk"], "risk")).toEqual(["risk", "Risk"]);
+    expect(marked(["risk and Risk"], "risk")).toEqual(["risk", "Risk"]);
   });
 
   it("matches a space in the query across a line end", () => {
-    expect(
-      pdfFindMatchRuns(["Q3 quarterly", "\n", "outlook", " ahead"], "quarterly outlook"),
-    ).toEqual([true, true, true, false]);
-  });
-
-  it("matches a word hyphenated across a line end", () => {
-    expect(pdfFindMatchRuns(["the quar-", "\n", "terly report"], "quarterly")).toEqual([
-      true,
-      false,
-      true,
+    expect(marked(["Q3 quarterly", "\n", "outlook", " ahead"], "quarterly outlook")).toEqual([
+      "quarterly",
+      "\n",
+      "outlook",
     ]);
   });
 
+  it("matches a word hyphenated across a line end", () => {
+    expect(marked(["the quar-", "\n", "terly report"], "quarterly")).toEqual(["quar", "terly"]);
+  });
+
   it("drops a line-end hyphen after a letter outside the BMP", () => {
-    expect(pdfFindMatchRuns(["\u{10400}-", "\n", "\u{10401}"], "\u{10400}\u{10401}")).toEqual([
-      true,
-      false,
-      true,
+    expect(marked(["\u{10400}-", "\n", "\u{10401}"], "\u{10400}\u{10401}")).toEqual([
+      "\u{10400}",
+      "\u{10401}",
     ]);
   });
 
@@ -148,21 +143,17 @@ describe("pdfFindMatchRuns", () => {
   });
 
   it("matches straight quotes typed for typeset curly ones", () => {
-    expect(pdfFindMatchRuns(["We don\u2019t ", "ship \u201cbeta\u201d"], "don't")).toEqual([
-      true,
-      false,
-    ]);
-    expect(pdfFindMatchRuns(["We don\u2019t ", "ship \u201cbeta\u201d"], '"beta"')).toEqual([
-      false,
-      true,
+    expect(marked(["We don\u2019t ", "ship \u201cbeta\u201d"], "don't")).toEqual(["don\u2019t"]);
+    expect(marked(["We don\u2019t ", "ship \u201cbeta\u201d"], '"beta"')).toEqual([
+      "\u201cbeta\u201d",
     ]);
     expect(pdfFindIncludes("We don\u2019t ship \u201cbeta\u201d", 'don\'t ship "beta"')).toBe(true);
     expect(pdfFindIncludes("We don't ship", "don\u2019t")).toBe(true);
   });
 
-  it("highlights nothing for a blank or missing query", () => {
-    expect(pdfFindMatchRuns(["a b", "c"], " ")).toEqual([false, false]);
-    expect(pdfFindMatchRuns(["a b", "c"], "")).toEqual([false, false]);
-    expect(pdfFindMatchRuns(["a b", "c"], "zzz")).toEqual([false, false]);
+  it("marks nothing for a blank or missing query", () => {
+    expect(marked(["a b", "c"], " ")).toEqual([]);
+    expect(marked(["a b", "c"], "")).toEqual([]);
+    expect(marked(["a b", "c"], "zzz")).toEqual([]);
   });
 });

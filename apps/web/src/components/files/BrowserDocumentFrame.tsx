@@ -33,7 +33,6 @@ import {
 } from "react";
 import { FileSurfaceLoading } from "./fileSurfaceChrome";
 import type { PdfViewState } from "./PdfViewer";
-import { isElectron } from "~/env";
 import { usePdfViewerSelection } from "./PdfViewerToggle";
 
 import { useOpenLink } from "~/browser/useOpenLink";
@@ -81,6 +80,7 @@ function PdfDocument(props: {
   src: string;
   title: string;
   documentKey: string;
+  documentId: string;
   threadRef?: ScopedThreadRef | undefined;
 }) {
   const [view, setView] = useState<PdfViewState>({ page: 0, offset: 0, zoom: null, left: 0 });
@@ -101,7 +101,9 @@ function PdfDocument(props: {
           key={props.documentKey}
           src={props.src}
           title={props.title}
-          positionKey={props.documentKey}
+          positionKey={props.documentId}
+          documentId={props.documentId}
+          threadRef={props.threadRef}
           initialView={view}
           onViewChange={setView}
         />
@@ -115,28 +117,20 @@ function PdfDocumentRevision(props: {
   src: string;
   title: string;
   positionKey: string;
+  documentId: string;
+  threadRef?: ScopedThreadRef | undefined;
   initialView: PdfViewState;
   onViewChange: (view: PdfViewState) => void;
 }) {
   const [src] = useState(props.src);
-  const native =
-    !isElectron &&
-    navigator.pdfViewerEnabled &&
-    !/iPad|iPhone|iPod/.test(navigator.userAgent) &&
-    !(navigator.platform === "MacIntel" && navigator.maxTouchPoints > 1);
-  return native ? (
-    // oxlint-disable-next-line react/iframe-missing-sandbox -- Chromium's PDF plugin requires an unsandboxed frame; src is an exact-file asset grant.
-    <iframe
-      src={`${src.split("#", 1)[0]}#navpanes=0&view=FitH`}
-      title={props.title}
-      className="block h-full min-h-0 w-full flex-1 border-0 bg-white"
-    />
-  ) : (
+  return (
     <Suspense fallback={<FileSurfaceLoading />}>
       <PdfViewer
         src={src}
         title={props.title}
         positionKey={props.positionKey}
+        documentId={props.documentId}
+        threadRef={props.threadRef}
         initialView={props.initialView}
         onViewChange={props.onViewChange}
       />
@@ -146,7 +140,7 @@ function PdfDocumentRevision(props: {
 
 /**
  * HTML runs in a sandboxed frame with an opaque origin, so a page cannot reach
- * the app's session or storage. PDFs default to the browser viewer with PDF.js as a fallback.
+ * the app's session or storage. PDFs use the integrated PDF.js viewer.
  */
 export function BrowserDocumentFrame(props: {
   readonly src: string;
@@ -164,6 +158,7 @@ export function BrowserDocumentFrame(props: {
     <PdfDocument
       key={props.documentId ?? key}
       documentKey={key}
+      documentId={props.documentId ?? key}
       threadRef={props.threadRef}
       src={props.src}
       title={props.title}
