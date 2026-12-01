@@ -707,3 +707,96 @@ it("zooms with a trackpad pinch and a two-finger touch pinch", async () => {
     URL.revokeObjectURL(url);
   }
 });
+
+it("follows links inside the PDF and goes back to where the reader was", async () => {
+  const { PDFDocument, PDFName, PDFString } = await import("pdf-lib");
+  const source = await PDFDocument.create();
+  const pages = [0, 1, 2].map(() => source.addPage([600, 800]));
+  const target = pages[2]!.ref;
+  source.catalog.set(
+    PDFName.of("Dests"),
+    source.context.obj({ figure: [target, PDFName.of("XYZ"), 0, 400, null] }),
+  );
+  const link = (rect: number[], extra: Record<string, unknown>) =>
+    source.context.register(
+      source.context.obj({
+        Type: "Annot",
+        Subtype: "Link",
+        Rect: rect,
+        Border: [0, 0, 0],
+        ...extra,
+      }),
+    );
+  pages[0]!.node.addAnnot(link([50, 700, 250, 750], { Dest: [target, PDFName.of("Fit")] }));
+  pages[0]!.node.addAnnot(link([50, 600, 250, 650], { Dest: PDFString.of("figure") }));
+  pages[0]!.node.addAnnot(
+    link([50, 500, 250, 550], {
+      A: source.context.obj({ S: "URI", URI: PDFString.of("https://example.org/paper") }),
+    }),
+  );
+  const url = URL.createObjectURL(
+    new Blob([(await source.save()).slice()], { type: "application/pdf" }),
+  );
+  try {
+    await using screen = await render(
+      <div className="flex h-[400px] w-[320px]">
+        <PdfViewer src={url} title="Linked PDF" />
+      </div>,
+    );
+    await expect.element(screen.getByText("1 / 3 pages"), { timeout: 10_000 }).toBeVisible();
+    const back = screen.getByRole("button", { name: "Back", exact: true });
+    await expect.element(back).toBeDisabled();
+    await expect
+      .element(screen.getByRole("link", { name: "https://example.org/paper" }))
+      .toHaveAttribute("target", "_blank");
+    const region = screen.container.querySelector<HTMLElement>('[role="region"]')!;
+
+    // Pages remount as they scroll in and out, so the links are looked up each time.
+    const links = () =>
+      vi.waitFor(() => {
+        const found = region.querySelectorAll<HTMLButtonElement>(
+          '[data-pdf-page="1"] button[data-pdf-link]',
+        );
+        expect(found).toHaveLength(2);
+        return Array.from(found).sort(
+          (a, b) => a.getBoundingClientRect().top - b.getBoundingClientRect().top,
+        );
+      });
+    (await links())[0]!.click();
+    await expect.element(screen.getByText("3 / 3 pages")).toBeVisible();
+    const pageTop = region.scrollTop;
+    await screen.getByRole("button", { name: /^Back to where you followed the link/ }).click();
+    await expect.element(screen.getByText("1 / 3 pages")).toBeVisible();
+    expect(region.scrollTop).toBe(0);
+
+    // The named destination lands halfway down the last page, below its top.
+    (await links())[1]!.click();
+    await expect.element(screen.getByText("3 / 3 pages")).toBeVisible();
+    expect(region.scrollTop).toBeGreaterThan(pageTop);
+    // A mouse's thumb Back button goes back in the PDF, not in T3's history, while there is
+    // a jump to undo; then it is left to T3.
+    const thumb = (type: string) => {
+      const event = new MouseEvent(type, { button: 3, bubbles: true, cancelable: true });
+      region.dispatchEvent(event);
+      return event.defaultPrevented;
+    };
+    expect(thumb("mousedown")).toBe(true);
+    expect(thumb("mouseup")).toBe(true);
+    await expect.element(screen.getByText("1 / 3 pages")).toBeVisible();
+    await expect.element(back).toBeDisabled();
+    expect(thumb("mouseup")).toBe(false);
+
+    (await links())[0]!.click();
+    await expect.element(screen.getByText("3 / 3 pages")).toBeVisible();
+    const key = (init: KeyboardEventInit) => {
+      const event = new KeyboardEvent("keydown", { bubbles: true, cancelable: true, ...init });
+      region.dispatchEvent(event);
+      return event.defaultPrevented;
+    };
+    expect(key({ key: "ArrowLeft", altKey: true })).toBe(true);
+    await expect.element(screen.getByText("1 / 3 pages")).toBeVisible();
+    expect(key({ key: "ArrowLeft", altKey: true })).toBe(false);
+  } finally {
+    URL.revokeObjectURL(url);
+  }
+});

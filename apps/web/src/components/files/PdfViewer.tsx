@@ -2,7 +2,11 @@ import { PdfCommentMark } from "./PdfCommentMark";
 import { PdfExportAction } from "./PdfExportAction";
 import type { ScopedThreadRef } from "@t3tools/contracts";
 import * as Schema from "effect/Schema";
+import { useAtomValue } from "@effect/atom-react";
+import { resolveShortcutCommand, shortcutLabelForCommand } from "~/keybindings";
+import { primaryServerKeybindingsAtom } from "~/state/server";
 import { useLocalStorage } from "~/hooks/useLocalStorage";
+import { useStableCallback } from "~/hooks/useStableCallback";
 import { useRightPanelStore } from "~/rightPanelStore";
 import { usePdfReview } from "./usePdfReview";
 import { mergePdfRects, type PdfComment, type PdfNotesStore } from "./pdfReview";
@@ -25,12 +29,14 @@ import {
   MoonIcon,
   MessageSquareIcon,
   ImportIcon,
+  ArrowLeftIcon,
 } from "lucide-react";
 import { Input } from "~/components/ui/input";
 import { observeResize } from "~/lib/observeResize";
 import { FileSurfaceAction, FileSurfaceFailure, FileSurfaceLoading } from "./fileSurfaceChrome";
 import { readBoundedDocument } from "./readBoundedDocument";
 import { openPdf } from "./pdfDocument";
+import { readPdfLinks, resolvePdfDestination, type PdfLink, type PdfTarget } from "./pdfLinks";
 import {
   currentPdfPage,
   pdfFindIncludes,
@@ -55,6 +61,7 @@ const MAX_PAGES = 2000;
 const MAX_FIND_TEXT = 4 * 1024 * 1024;
 
 const MAX_POSITIONS = 50;
+const MAX_HISTORY = 50;
 type PdfPosition = PdfViewState & { width: number };
 // Thread switches unmount the preview; retain only the most recent documents.
 const positions = new Map<string, PdfPosition>();
@@ -74,10 +81,30 @@ function PdfPage(props: {
   dark: boolean;
   onSize: (index: number, ratio: number) => void;
   onError: (error: string) => void;
+  onLink: (link: PdfLink) => void;
 }) {
   const canvas = useRef<HTMLCanvasElement>(null);
   const text = useRef<HTMLDivElement>(null);
   const { document: pdf, index, width, onSize, onError } = props;
+  const [links, setLinks] = useState<{ pdf: PDFDocumentProxy; links: readonly PdfLink[] } | null>(
+    null,
+  );
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Reads the page's link annotations from the pdf.js document, which lives outside React.
+  useEffect(() => {
+    let cancelled = false;
+    void pdf
+      .getPage(index + 1)
+      .then(readPdfLinks)
+      .then(
+        (found) => {
+          if (!cancelled) setLinks({ pdf, links: found });
+        },
+        () => {},
+      );
+    return () => {
+      cancelled = true;
+    };
+  }, [pdf, index]);
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Render the PDF page canvas and text layer, cancelling tasks and releasing pdf.js page resources on cleanup.
   useEffect(() => {
     let cancelled = false;
@@ -185,6 +212,36 @@ function PdfPage(props: {
         className="block h-full w-full"
       />
       <div ref={text} data-pdf-text-layer />
+      {links?.pdf === pdf
+        ? links.links.map((link) => {
+            const style = {
+              left: `${link.rect.x * 100}%`,
+              top: `${link.rect.y * 100}%`,
+              width: `${link.rect.width * 100}%`,
+              height: `${link.rect.height * 100}%`,
+            };
+            return link.url ? (
+              <a
+                key={link.id}
+                data-pdf-link
+                href={link.url}
+                target="_blank"
+                rel="noopener noreferrer"
+                aria-label={link.url}
+                style={style}
+              />
+            ) : (
+              <button
+                key={link.id}
+                type="button"
+                data-pdf-link
+                aria-label="Go to linked place"
+                style={style}
+                onClick={() => props.onLink(link)}
+              />
+            );
+          })
+        : null}
     </>
   );
 }
@@ -365,6 +422,76 @@ export default function PdfViewer(props: {
   const showPage = (index: number) => {
     scroll.current?.scrollTo({ top: pdfPageScrollTop(offsets, index) });
   };
+  // Places left by following links, newest last; offsets are per pixel of page width, so they
+  // survive zoom changes.
+  const [history, setHistory] = useState<readonly { page: number; offset: number; left: number }[]>(
+    [],
+  );
+  const goTo = (target: PdfTarget) => {
+    const node = scroll.current;
+    if (!node || target.page >= ratios.length) return;
+    const page = currentPdfPage(offsets, ratios.length, node.scrollTop);
+    const here = {
+      page,
+      offset: (node.scrollTop - (offsets[page]! - 16)) / width,
+      left: node.scrollLeft,
+    };
+    setHistory((old) => [...old.slice(-(MAX_HISTORY - 1)), here]);
+    node.scrollTo({
+      top: Math.max(0, offsets[target.page]! + (target.y ?? 0) * width * ratios[target.page]! - 16),
+    });
+  };
+  const goBack = () => {
+    const place = history.at(-1);
+    if (!place) return;
+    setHistory(history.slice(0, -1));
+    scroll.current?.scrollTo({
+      top: offsets[place.page]! - 16 + place.offset * width,
+      left: place.left,
+    });
+  };
+  // T3's own Back (its shortcut, a mouse's thumb button) goes back in the PDF first while it
+  // has link jumps to undo; after that, they reach T3's history as usual.
+  const keybindings = useAtomValue(primaryServerKeybindingsAtom);
+  const backShortcut = shortcutLabelForCommand(keybindings, "navigation.back", {
+    platform: navigator.platform,
+  });
+  const isBack = (event: KeyboardEvent) =>
+    (event.altKey && !event.ctrlKey && !event.metaKey && event.key === "ArrowLeft") ||
+    resolveShortcutCommand(event, keybindings, { platform: navigator.platform }) ===
+      "navigation.back";
+  const followLink = (link: PdfLink) => {
+    if (!pdf) return;
+    if (link.dest) {
+      void resolvePdfDestination(pdf, link.dest).then(
+        (target) => {
+          if (target) goTo(target);
+        },
+        () => {},
+      );
+      return;
+    }
+    const pages = pdf.numPages;
+    switch (link.action) {
+      case "GoBack":
+        goBack();
+        return;
+      case "FirstPage":
+        goTo({ page: 0, y: null });
+        return;
+      case "LastPage":
+        goTo({ page: pages - 1, y: null });
+        return;
+      case "NextPage":
+        if (current + 1 < pages) goTo({ page: current + 1, y: null });
+        return;
+      case "PrevPage":
+        if (current > 0) goTo({ page: current - 1, y: null });
+        return;
+    }
+  };
+  // Pages keep their canvases while the layout changes, so they get one stable link handler.
+  const onLink = useStableCallback(followLink);
   const changeZoom = (value: number | null) => {
     zoomAnchor.current = {
       page: current,
@@ -513,6 +640,17 @@ export default function PdfViewer(props: {
         <span className="px-1 tabular-nums" aria-live="polite">
           {pdf ? `${current + 1} / ${pdf.numPages} page${pdf.numPages === 1 ? "" : "s"}` : "PDF"}
         </span>
+        <FileSurfaceAction
+          label={
+            history.length
+              ? `Back to where you followed the link (${backShortcut ? `${backShortcut}, ` : ""}Alt+Left or the mouse's back button)`
+              : "Back"
+          }
+          disabled={!history.length}
+          onPress={goBack}
+        >
+          <ArrowLeftIcon className="size-3.5" />
+        </FileSurfaceAction>
         <span aria-hidden="true" className="mx-1 h-4 w-px bg-border" />
         <FileSurfaceAction
           label="Zoom out"
@@ -621,7 +759,21 @@ export default function PdfViewer(props: {
           setScrollTop(top);
           saveView(event.currentTarget);
         }}
+        // Chromium turns a thumb button's release into history navigation unless it is cancelled.
+        onMouseDown={(event) => {
+          if (event.button === 3 && history.length) event.preventDefault();
+        }}
+        onMouseUp={(event) => {
+          if (event.button !== 3 || !history.length) return;
+          event.preventDefault();
+          goBack();
+        }}
         onKeyDown={(event) => {
+          if (history.length && isBack(event.nativeEvent)) {
+            event.preventDefault();
+            goBack();
+            return;
+          }
           if ((event.ctrlKey || event.metaKey) && event.key === "f") {
             event.preventDefault();
             event.stopPropagation();
@@ -656,7 +808,7 @@ export default function PdfViewer(props: {
                   if (
                     event.button !== 0 ||
                     (event.target instanceof Element &&
-                      event.target.closest("[data-pdf-comment-mark]"))
+                      event.target.closest("[data-pdf-comment-mark], [data-pdf-link]"))
                   )
                     return;
                   const rect = event.currentTarget.getBoundingClientRect();
@@ -772,6 +924,7 @@ export default function PdfViewer(props: {
                   dark={dark}
                   onSize={onSize}
                   onError={setError}
+                  onLink={onLink}
                 />
               </div>
             ))}

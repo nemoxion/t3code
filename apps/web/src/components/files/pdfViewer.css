@@ -90,3 +90,19 @@ button[data-pdf-comment-mark][data-active] {
 [data-pdf-comment-panel] textarea {
   resize: none;
 }
+
+/* Links over the text layer: invisible until hovered, like pdf.js's own viewer. */
+[data-pdf-link] {
+  position: absolute;
+  display: block;
+  border: 0;
+  padding: 0;
+  background: transparent;
+  cursor: pointer;
+}
+[data-pdf-link]:hover {
+  background: color-mix(in srgb, var(--info) 14%, transparent);
+}
+[data-pdf-link]:focus-visible {
+  outline: 2px solid var(--primary);
+}
