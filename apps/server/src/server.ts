@@ -1,5 +1,3 @@
-import * as PdfComments from "./workspace/PdfComments.ts";
-import * as PdfCopies from "./workspace/PdfCopies.ts";
 import * as ProviderEventLoggers from "@t3tools/provider-core/server/ProviderEventLoggers";
 import type { RelayManagedEndpointRuntimeConfig } from "@t3tools/contracts/relay";
 import * as Random from "effect/Random";
@@ -541,8 +539,6 @@ const layerWorkspaceFileSystem = WorkspaceFileSystem.layer.pipe(
 );
 
 const layerWorkspace = Layer.mergeAll(
-  PdfCopies.layer,
-  PdfComments.layer,
   WorkspacePaths.layer,
   layerWorkspaceEntries,
   layerWorkspaceFileSystem,
@@ -846,7 +842,6 @@ const layerMakeRoutes = Layer.mergeAll(
     ServerHttp.layerDashboardsRoute,
     ServerHttp.layerSaveDashboardsRoute,
     ServerHttp.layerControlDashboardRoute,
-    ServerHttp.layerPdfCopyRoute,
     ServerHttp.layerAssetRoute,
     ServerHttp.layerAttachmentUploadRoute,
     GuestHttp.layer,

@@ -2,9 +2,8 @@ import { expect, it } from "vite-plus/test";
 import { render } from "../../../test/render";
 import type { RightPanelSurface } from "../../rightPanelStore";
 import { PdfTabContents } from "./PdfTabContents";
-import { PdfViewerSelectionProvider, PdfViewerToggle } from "../files/PdfViewerToggle";
 
-it("retains a PDF browsing context and viewer selection across file tab switches, until close", async () => {
+it("retains a PDF browsing context across file tab switches, until close", async () => {
   const pdf: RightPanelSurface = {
     kind: "file",
     id: "file:paper.pdf",
@@ -26,14 +25,11 @@ it("retains a PDF browsing context and viewer selection across file tab switches
       visible
       renderContent={(surface) =>
         surface?.id === pdf.id ? (
-          <PdfViewerSelectionProvider>
-            <PdfViewerToggle />
-            <iframe
-              sandbox="allow-same-origin"
-              title="PDF"
-              srcDoc='<div style="height:5000px">PDF pages</div>'
-            />
-          </PdfViewerSelectionProvider>
+          <iframe
+            sandbox="allow-same-origin"
+            title="PDF"
+            srcDoc='<div style="height:5000px">PDF pages</div>'
+          />
         ) : (
           <div>Source file</div>
         )
@@ -46,20 +42,13 @@ it("retains a PDF browsing context and viewer selection across file tab switches
   frame.contentWindow!.scrollTo(0, 700);
   await expect.poll(() => frame.contentWindow?.scrollY).toBe(700);
   const browsingContext = frame.contentWindow;
-  await screen.getByRole("button", { name: "PDFCraft viewer" }).click();
   await screen.rerender(view(text));
   expect(screen.container.querySelector("iframe")).toBe(frame);
   await screen.rerender(view(pdf));
   expect(frame.contentWindow).toBe(browsingContext);
   expect(frame.contentWindow?.scrollY).toBe(700);
-  await expect
-    .element(screen.getByRole("button", { name: "PDFCraft viewer" }))
-    .toHaveAttribute("aria-pressed", "true");
   await screen.rerender(view(text, [text]));
   expect(screen.container.querySelector("iframe")).toBeNull();
   await screen.rerender(view(pdf));
   expect(screen.container.querySelector("iframe")).not.toBe(frame);
-  await expect
-    .element(screen.getByRole("button", { name: "PDFCraft viewer" }))
-    .toHaveAttribute("aria-pressed", "false");
 });

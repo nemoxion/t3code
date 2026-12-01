@@ -60,7 +60,6 @@ import { isBrowserPreviewFile, openFileInPreview } from "~/browser/openFileInPre
 import { useAssetUrlRefresh, useAssetUrlState } from "~/assets/assetUrls";
 import { LIVE_REFRESH_MIN_INTERVAL_MS, useLiveRefresh } from "~/hooks/useLiveRefresh";
 import { OpenInPicker } from "~/components/chat/OpenInPicker";
-import { PdfViewerToggle, PdfViewerSelectionProvider } from "./PdfViewerToggle";
 import { MediaVideoPlayer } from "~/components/media/MediaVideoPlayer";
 import { MediaActions, type MediaActionSource } from "~/components/media/MediaActions";
 import { useRemoteOpenState } from "~/remoteOpen";
@@ -1163,15 +1162,7 @@ function initialExplorerOpen(): boolean {
   }
 }
 
-export default function FilePreviewPanel(props: FilePreviewPanelProps) {
-  return (
-    <PdfViewerSelectionProvider>
-      <FilePreviewPanelContent {...props} />
-    </PdfViewerSelectionProvider>
-  );
-}
-
-function FilePreviewPanelContent({
+export default function FilePreviewPanel({
   environmentId,
   cwd,
   projectName,
@@ -1520,9 +1511,6 @@ function FilePreviewPanelContent({
               compact
               revealFileManager={revealsInFileManager}
             />
-          ) : null}
-          {isPdf || (attachment !== undefined && isPdfPreviewFile(attachment.name)) ? (
-            <PdfViewerToggle />
           ) : null}
           {canToggleRendered && renderedMode ? (
             <FileSurfaceAction

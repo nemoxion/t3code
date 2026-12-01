@@ -33,7 +33,6 @@ import {
 } from "react";
 import { FileSurfaceLoading } from "./fileSurfaceChrome";
 import type { PdfViewState } from "./PdfViewer";
-import { usePdfViewerSelection } from "./PdfViewerToggle";
 
 import { useOpenLink } from "~/browser/useOpenLink";
 import { ExpandedImageDialog } from "~/components/chat/ExpandedImageDialog";
@@ -73,7 +72,6 @@ export const isPdfPreviewFile = (path: string): boolean =>
   /\.pdf$/i.test(path.split(/[?#]/, 1)[0] ?? "");
 
 const PdfViewer = lazy(() => import("./PdfViewer"));
-const PdfcraftViewer = lazy(() => import("./PdfcraftViewer"));
 
 // The document stays mounted while each revision gets a fresh PDF.js document.
 function PdfDocument(props: {
@@ -84,30 +82,18 @@ function PdfDocument(props: {
   threadRef?: ScopedThreadRef | undefined;
 }) {
   const [view, setView] = useState<PdfViewState>({ page: 0, offset: 0, zoom: null, left: 0 });
-  const viewer = usePdfViewerSelection();
   return (
     <div className="relative flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden">
-      {viewer === "pdfcraft" ? (
-        <Suspense fallback={<FileSurfaceLoading />}>
-          <PdfcraftViewer
-            src={props.src}
-            title={props.title}
-            documentKey={props.documentKey}
-            threadRef={props.threadRef}
-          />
-        </Suspense>
-      ) : (
-        <PdfDocumentRevision
-          key={props.documentKey}
-          src={props.src}
-          title={props.title}
-          positionKey={props.documentId}
-          documentId={props.documentId}
-          threadRef={props.threadRef}
-          initialView={view}
-          onViewChange={setView}
-        />
-      )}
+      <PdfDocumentRevision
+        key={props.documentKey}
+        src={props.src}
+        title={props.title}
+        positionKey={props.documentId}
+        documentId={props.documentId}
+        threadRef={props.threadRef}
+        initialView={view}
+        onViewChange={setView}
+      />
     </div>
   );
 }
