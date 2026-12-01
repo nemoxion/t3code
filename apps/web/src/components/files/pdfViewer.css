@@ -47,6 +47,21 @@
 [data-pdf-text-layer] ::selection {
   background: #4a90e266;
 }
+/* Line breaks are laid out at the layer's edge; selected, they show as a thin bar there. */
+[data-pdf-text-layer] br::selection {
+  background: transparent;
+}
+[data-pdf-text-layer] .endOfContent {
+  display: block;
+  position: absolute;
+  inset: 100% 0 0;
+  z-index: 0;
+  cursor: default;
+  user-select: none;
+}
+[data-pdf-text-layer][data-selecting] .endOfContent {
+  top: 0;
+}
 ::highlight(pdf-find) {
   background-color: #ffc80066;
 }

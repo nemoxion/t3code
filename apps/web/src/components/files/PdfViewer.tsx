@@ -145,6 +145,13 @@ function PdfPage(props: {
         textContentSource: page.streamTextContent(),
       });
       await Promise.all([paint.promise, layer.render()]);
+      if (!cancelled && text.current) {
+        // As in pdf.js's viewer: while a selection is dragged, this block covers the layer, so
+        // the gaps between columns and lines don't make the selection jump or leave stray bars.
+        const end = document.createElement("div");
+        end.className = "endOfContent";
+        text.current.append(end);
+      }
       const visible = canvas.current;
       if (!cancelled && visible) {
         visible.width = buffer.width;
@@ -165,6 +172,21 @@ function PdfPage(props: {
       void Promise.allSettled([paint?.promise]).then(() => loadedPage?.cleanup());
     };
   }, [pdf, index, width, onSize, onError]);
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Marks the text layer as selecting from a press until the pointer or selection ends, for the end-of-content block.
+  useEffect(() => {
+    const node = text.current;
+    if (!node) return;
+    const start = () => node.setAttribute("data-selecting", "");
+    const stop = () => node.removeAttribute("data-selecting");
+    node.addEventListener("pointerdown", start);
+    document.addEventListener("pointerup", stop);
+    window.addEventListener("blur", stop);
+    return () => {
+      node.removeEventListener("pointerdown", start);
+      document.removeEventListener("pointerup", stop);
+      window.removeEventListener("blur", stop);
+    };
+  }, []);
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Highlight pdf.js-owned text nodes and observe asynchronous text layer mutations for the current search query.
   useEffect(() => {
     const node = text.current;

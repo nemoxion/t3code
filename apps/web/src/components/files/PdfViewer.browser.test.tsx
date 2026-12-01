@@ -800,3 +800,31 @@ it("follows links inside the PDF and goes back to where the reader was", async (
     URL.revokeObjectURL(url);
   }
 });
+
+it("covers the text layer with an end-of-content block only while a selection is dragged", async () => {
+  const url = URL.createObjectURL(testPdf());
+  try {
+    await using screen = await render(
+      <div className="flex h-[400px] w-[500px]">
+        <PdfViewer src={url} title="Selected PDF" />
+      </div>,
+    );
+    await expect.element(screen.getByText("1 / 2 pages"), { timeout: 10_000 }).toBeVisible();
+    const layer = await vi.waitFor(() => {
+      const found = screen.container.querySelector<HTMLElement>("[data-pdf-text-layer]");
+      expect(found?.lastElementChild?.className).toBe("endOfContent");
+      return found!;
+    });
+    const end = layer.lastElementChild as HTMLElement;
+    const page = layer.getBoundingClientRect();
+    // Resting below the page, it takes no hits; pressed, it spans the layer.
+    expect(end.getBoundingClientRect().top).toBeGreaterThanOrEqual(page.bottom - 1);
+    layer.dispatchEvent(new PointerEvent("pointerdown", { bubbles: true }));
+    expect(end.getBoundingClientRect().top).toBeCloseTo(page.top, 0);
+    expect(end.getBoundingClientRect().height).toBeCloseTo(page.height, 0);
+    document.dispatchEvent(new PointerEvent("pointerup", { bubbles: true }));
+    expect(layer.hasAttribute("data-selecting")).toBe(false);
+  } finally {
+    URL.revokeObjectURL(url);
+  }
+});
