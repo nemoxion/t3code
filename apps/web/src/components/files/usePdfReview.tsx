@@ -3,7 +3,7 @@ import { cn, randomUUID } from "~/lib/utils";
 import { Tooltip, TooltipPopup, TooltipTrigger } from "~/components/ui/tooltip";
 import { type ReactNode, use, useRef, useState } from "react";
 import type { ScopedThreadRef } from "@t3tools/contracts";
-import { ArrowUpIcon, BotIcon, StickyNoteIcon } from "lucide-react";
+import { BotIcon, StickyNoteIcon } from "lucide-react";
 import { ComposerSurface } from "~/components/chat/ComposerSurface";
 import { Textarea } from "~/components/ui/textarea";
 import {
@@ -20,38 +20,28 @@ import {
   removeDeliveredPdfNotes,
   pdfReviewMessage,
   type PdfAnchor,
+  type PdfComment,
   type PdfNote,
   type PdfNotesStore,
 } from "./pdfReview";
 import { usePdfComments } from "./usePdfComments";
+import { isSamePdfComment } from "./pdfEmbeddedComments";
 
-export type PdfNoteKind = "message" | "comment";
+/** A message for the agent, a saved comment, or a comment embedded in the PDF not yet imported. */
+export type PdfNoteKind = "message" | "comment" | "embedded";
 
 /** A highlighted note on the page: a pending message for the agent, or a saved comment. */
 export interface PdfNoteMark {
   readonly kind: PdfNoteKind;
   readonly note: PdfNote;
-  /** A comment that also goes to the agent with the next send. */
-  readonly queued: boolean;
+  /** Who wrote it, for embedded and imported comments. */
+  readonly author?: string | undefined;
 }
 
-/** Where a note goes: saved as a comment, sent to the agent, or both. At least one is on. */
-const NoteTargets = Schema.Struct({ comment: Schema.Boolean, agent: Schema.Boolean });
-type NoteTargets = typeof NoteTargets.Type;
-const QueuedIds = Schema.Array(Schema.String);
-
-const toggleColors = {
-  comment:
-    "aria-pressed:bg-green-500/15 aria-pressed:text-green-700 dark:aria-pressed:text-green-400",
-  agent:
-    "aria-pressed:bg-amber-500/20 aria-pressed:text-amber-700 dark:aria-pressed:text-amber-400",
-} as const;
-
-/** An icon toggle for where a note goes, colored like that kind's marks when on. */
-function TargetToggle(props: {
+/** An icon toggle, yellow like comment marks when on. */
+function CommentToggle(props: {
   label: string;
   hint: string;
-  kind: keyof typeof toggleColors;
   pressed: boolean;
   disabled?: boolean;
   onToggle: () => void;
@@ -65,7 +55,7 @@ function TargetToggle(props: {
             type="button"
             className={cn(
               "flex size-8 shrink-0 cursor-pointer items-center justify-center rounded-full text-muted-foreground outline-none hover:bg-accent hover:text-foreground focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring disabled:pointer-events-none disabled:opacity-50",
-              toggleColors[props.kind],
+              "aria-pressed:bg-warning/20 aria-pressed:text-warning-foreground",
             )}
             aria-pressed={props.pressed}
             aria-label={props.label}
@@ -82,28 +72,24 @@ function TargetToggle(props: {
 }
 
 /**
- * A note on a selection is saved as a comment in the PDF's notes file (for every thread and
- * tool), goes to the agent with the next send, or both. Notes only for the agent are kept in this
- * browser per thread until sent; a comment for the agent stays saved once sent. Two toggles set
- * where the note being written goes, so switching them converts a note from one kind to the other.
+ * A note on a selection is a comment saved in the PDF's notes file (for every thread and tool),
+ * or a message for the agent, kept in this browser per thread until sent. The Comment toggle sets
+ * which, converting the note being written. Send gives the agent the collected messages and the
+ * comment being edited, which stays saved.
  */
 export function usePdfReview(
   documentId: string,
   threadRef?: ScopedThreadRef,
   notesStore?: PdfNotesStore,
+  embedded: readonly PdfComment[] = [],
 ) {
   const chat = use(PdfCommentChatContext);
   const scope = JSON.stringify([threadRef?.environmentId, threadRef?.threadId, documentId]);
   const [notes, setNotes] = useLocalStorage(`t3code:pdfjs-notes:v1:${scope}`, [], PdfNotes);
-  const [queued, setQueued] = useLocalStorage(
-    `t3code:pdfjs-queued-comments:v1:${scope}`,
-    [],
-    QueuedIds,
-  );
-  const [defaults, setDefaults] = useLocalStorage(
-    "t3code:pdfjs-note-targets:v1",
-    { comment: false, agent: true },
-    NoteTargets,
+  const [commentByDefault, setCommentByDefault] = useLocalStorage(
+    "t3code:pdfjs-note-comment:v1",
+    false,
+    Schema.Boolean,
   );
   const saved = usePdfComments(notesStore);
   const [open, setOpen] = useLocalStorage("t3code:pdfjs-comment-panel:v1", false, Schema.Boolean);
@@ -127,23 +113,9 @@ export function usePdfReview(
       ? saved.comments.find((comment) => comment.id === editing.id)
       : undefined;
   const editorText = editingMessage?.comment ?? editingComment?.comment ?? "";
-  const targets: NoteTargets = editingMessage
-    ? { comment: false, agent: true }
-    : editingComment
-      ? { comment: true, agent: queued.includes(editingComment.id) }
-      : { comment: defaults.comment && canComment, agent: defaults.agent || !canComment };
+  const isComment = editingMessage ? false : editingComment ? true : commentByDefault && canComment;
   const pending = notes.filter((note) => !note.sent);
-  const queuedComments = saved.comments.filter((comment) => queued.includes(comment.id));
-  const outgoingCount = pending.length + queuedComments.length;
-
-  const queue = (id: string, on: boolean) =>
-    setQueued((current) =>
-      on
-        ? current.includes(id)
-          ? current
-          : [...current, id]
-        : current.filter((entry) => entry !== id),
-    );
+  const outgoingCount = pending.length + (editingComment?.comment.trim() ? 1 : 0);
 
   const send = async (text?: string) => {
     const messages =
@@ -157,15 +129,13 @@ export function usePdfReview(
                 : [],
           );
     if (editingComment && text !== undefined) saved.changeText(editingComment.id, text);
-    const comments = queuedComments
-      .map((comment) =>
-        pdfNoteFromComment(
-          comment.id === editingComment?.id && text !== undefined
-            ? { ...comment, comment: text }
-            : comment,
-        ),
-      )
-      .filter((note) => note.comment.trim());
+    const comments = editingComment
+      ? [
+          pdfNoteFromComment(
+            text === undefined ? editingComment : { ...editingComment, comment: text },
+          ),
+        ].filter((note) => note.comment.trim())
+      : [];
     if (!canSend || busy.current || (!messages.length && !comments.length)) return;
     busy.current = true;
     setSending(true);
@@ -180,8 +150,6 @@ export function usePdfReview(
         ),
       );
       setNotes((current) => removeDeliveredPdfNotes(current, messages));
-      const sentIds = new Set(comments.map((note) => note.id));
-      setQueued((current) => current.filter((id) => !sentIds.has(id)));
       setDraftActive(false);
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : String(cause));
@@ -196,12 +164,11 @@ export function usePdfReview(
       return;
     }
     if (!anchor) return;
-    if (!editingMessage && targets.comment) {
+    if (!editingMessage && isComment) {
       // A new note with Comment on is saved as a comment from its first character.
       if (!text.trim()) return;
       const id = randomUUID();
       saved.add(pdfCommentFromNote({ ...anchor, id, comment: text, sent: false }));
-      if (targets.agent) queue(id, true);
       setEditing({ kind: "comment", id });
       return;
     }
@@ -215,37 +182,42 @@ export function usePdfReview(
     });
   };
 
-  /** Turns a target on or off for the note being written, converting it when its kind changes. */
-  const setTarget = (target: keyof NoteTargets, on: boolean) => {
-    // Turning off the only target turns on the other, so one click switches a note's kind.
-    const next =
-      !on && !(target === "comment" ? targets.agent : targets.comment)
-        ? { comment: target === "agent", agent: target === "comment" }
-        : { ...targets, [target]: on };
-    if (next.comment && !canComment) return;
-    setDefaults(next);
-    if (editingMessage && next.comment) {
+  /** Makes the note being written a comment or a message, converting it. */
+  const setComment = (on: boolean) => {
+    if (on && !canComment) return;
+    setCommentByDefault(on);
+    if (editingMessage && on) {
       saved.add(pdfCommentFromNote(editingMessage));
       setNotes((current) => current.filter((note) => note.id !== editingMessage.id));
-      queue(editingMessage.id, next.agent);
       setEditing({ kind: "comment", id: editingMessage.id });
-    } else if (editingComment && !next.comment) {
+    } else if (editingComment && !on) {
       const message = { ...pdfNoteFromComment(editingComment), id: randomUUID() };
       saved.remove(editingComment.id);
-      queue(editingComment.id, false);
       setNotes((current) => [...current, message]);
       setEditing({ kind: "message", id: message.id });
-    } else if (editingComment) {
-      queue(editingComment.id, next.agent);
     }
   };
 
+  // Embedded comments not yet imported: an import (or an earlier export) matches by place and text.
+  const importable = embedded.filter(
+    (comment) =>
+      !saved.comments.some((entry) => entry.id === comment.id || isSamePdfComment(entry, comment)),
+  );
+  const importComments = (comments: readonly PdfComment[]) => {
+    if (canComment) saved.addMany(comments);
+  };
+
   const marks: PdfNoteMark[] = [
-    ...notes.map((note) => ({ kind: "message" as const, note, queued: false })),
+    ...notes.map((note) => ({ kind: "message" as const, note })),
     ...saved.comments.map((comment) => ({
       kind: "comment" as const,
       note: pdfNoteFromComment(comment),
-      queued: queued.includes(comment.id),
+      author: comment.author,
+    })),
+    ...importable.map((comment) => ({
+      kind: "embedded" as const,
+      note: pdfNoteFromComment(comment),
+      author: comment.author,
     })),
   ];
 
@@ -277,11 +249,7 @@ export function usePdfReview(
               else void send();
             }}
             placeholder={
-              targets.comment && targets.agent
-                ? "Comment, also sent to the agent…"
-                : targets.comment
-                  ? "Comment on this selection…"
-                  : "Message the agent about this selection…"
+              isComment ? "Comment on this selection…" : "Message the agent about this selection…"
             }
             disabled={!anchor && !editingComment}
             value={editorText}
@@ -291,25 +259,15 @@ export function usePdfReview(
           />
           <>
             {speech ? <TextFieldSpeechControls speech={speech} /> : null}
-            <TargetToggle
+            <CommentToggle
               label="Save as comment"
-              hint="Comment: saved in the PDF's notes file"
-              kind="comment"
-              pressed={targets.comment}
+              hint="Comment: saved in the PDF's notes file. Off: a message for the agent only."
+              pressed={isComment}
               disabled={!canComment}
-              onToggle={() => setTarget("comment", !targets.comment)}
+              onToggle={() => setComment(!isComment)}
             >
               <StickyNoteIcon className="size-4" />
-            </TargetToggle>
-            <TargetToggle
-              label="For the agent"
-              hint="Agent: sent with the next message to the agent"
-              kind="agent"
-              pressed={targets.agent}
-              onToggle={() => setTarget("agent", !targets.agent)}
-            >
-              <BotIcon className="size-4" />
-            </TargetToggle>
+            </CommentToggle>
             {outgoingCount ? (
               <span
                 aria-label={`${outgoingCount} note(s) for the agent`}
@@ -320,7 +278,7 @@ export function usePdfReview(
             ) : null}
             <button
               type="button"
-              className="flex size-8 shrink-0 cursor-pointer items-center justify-center rounded-full bg-message-action text-message-action-foreground shadow-xs shadow-message-action/24 outline-none transition-[scale] hover:bg-message-action-hover focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring disabled:pointer-events-none disabled:bg-foreground/12 disabled:text-muted-foreground disabled:shadow-none"
+              className="flex size-8 shrink-0 cursor-pointer items-center justify-center rounded-full bg-success text-white shadow-xs shadow-success/24 outline-none transition-[scale] hover:bg-success/85 focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring disabled:pointer-events-none disabled:bg-foreground/12 disabled:text-muted-foreground disabled:shadow-none"
               aria-label={`Send ${outgoingCount} note(s) to agent`}
               disabled={
                 !canSend ||
@@ -332,7 +290,7 @@ export function usePdfReview(
                 speech ? speech.submitAfterDictation((text) => void send(text)) : void send()
               }
             >
-              <ArrowUpIcon className="size-4" />
+              <BotIcon className="size-4" />
             </button>
           </>
         </ComposerSurface.Host>
@@ -356,17 +314,27 @@ export function usePdfReview(
       setDraftActive(false);
       setEditing(null);
     },
+    /** Imports one embedded comment into the notes file. */
+    importComment: (id: string) => {
+      const comment = importable.find((entry) => entry.id === id);
+      if (comment) importComments([comment]);
+    },
+    canImport: canComment,
+    /** Embedded comments not yet in the notes file. */
+    importableCount: importable.length,
+    importAll: () => importComments(importable),
     edit: (mark: PdfNoteMark) => {
+      if (mark.kind === "embedded") return;
       setAnchor(mark.note);
       setEditing({ kind: mark.kind, id: mark.note.id });
       setOpen(true);
       input.current?.focus({ preventScroll: true });
     },
     remove: (mark: PdfNoteMark) => {
+      if (mark.kind === "embedded") return;
       const id = mark.note.id;
       if (mark.kind === "comment") {
         saved.remove(id);
-        queue(id, false);
       } else {
         setNotes((current) => current.filter((note) => note.id !== id));
       }

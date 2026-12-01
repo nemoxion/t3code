@@ -24,8 +24,8 @@ export type PdfNote = typeof PdfNote.Type;
 export type PdfAnchor = Pick<PdfNote, "page" | "fx" | "fy" | "text" | "rects">;
 
 /**
- * The chat message for notes sent to the agent: pending messages, and saved comments queued
- * for it (which stay in the PDF's notes file).
+ * The chat message for notes sent to the agent: pending messages, and saved comments sent along
+ * (which stay in the PDF's notes file).
  */
 export function pdfReviewMessage(
   document: string,
@@ -79,6 +79,8 @@ export const PdfComment = Schema.Struct({
   comment: Schema.String,
   anchor: Schema.Struct({ x: Schema.Number, y: Schema.Number }),
   rects: Schema.optional(Schema.Array(PdfRect)),
+  /** Who wrote it, kept for comments imported from the PDF. */
+  author: Schema.optional(Schema.String),
   created: Schema.String,
   updated: Schema.String,
 });

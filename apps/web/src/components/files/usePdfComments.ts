@@ -121,6 +121,16 @@ export function usePdfComments(store: PdfNotesStore | undefined) {
         comment,
       ]);
     },
+    /** Adds several comments in one write, keeping any already saved under the same id. */
+    addMany: (added: readonly PdfComment[]) => {
+      if (!store || !added.length) return;
+      const merge = (comments: readonly PdfComment[]) => {
+        const ids = new Set(comments.map((comment) => comment.id));
+        return [...comments, ...added.filter((comment) => !ids.has(comment.id))];
+      };
+      update(merge);
+      void write(store, merge);
+    },
     changeText: (id: string, text: string) => {
       if (!store) return;
       edits.current.set(id, text);

@@ -343,7 +343,7 @@ it("places PDF comments, retries delivery, and removes delivered highlights", as
   }
 });
 
-it("saves comments in the notes file, sends them to the agent, and converts between kinds", async () => {
+it("saves comments in the notes file, sends the edited one to the agent, and converts kinds", async () => {
   setup(0);
   const url = URL.createObjectURL(testPdf());
   const send = vi.fn<(text: string) => Promise<void>>().mockResolvedValue();
@@ -413,19 +413,17 @@ it("saves comments in the notes file, sends them to the agent, and converts betw
     });
     const sendButton = (count: number) =>
       screen.getByRole("button", { name: `Send ${count} note(s) to agent`, exact: true });
-    const toggle = (name: "Save as comment" | "For the agent") =>
-      screen.getByRole("button", { name, exact: true });
+    const commentToggle = () =>
+      screen.getByRole("button", { name: "Save as comment", exact: true });
     await screen.getByRole("textbox", { name: "PDF note", exact: true }).fill("Keep this");
-    // A message turned into a comment is saved, and still goes to the agent.
-    await toggle("Save as comment").click();
+    // A message turned into a comment is saved; the comment being edited goes with Send.
+    await commentToggle().click();
     await vi.waitFor(() => expect(savedComments()).toEqual(["Keep this"]));
+    await expect.element(commentToggle()).toHaveAttribute("aria-pressed", "true");
     await expect.element(sendButton(1)).toBeEnabled();
     expect(
       screen.container.querySelector('button[data-pdf-comment-mark][data-kind="comment"]'),
     ).not.toBeNull();
-    await toggle("For the agent").click();
-    await expect.element(sendButton(0)).toBeDisabled();
-    await expect.element(toggle("Save as comment")).toHaveAttribute("aria-pressed", "true");
     // With a saved comment, Export asks whether to embed it as a PDF annotation.
     await screen.getByRole("button", { name: "Export PDF", exact: true }).click();
     await expect
@@ -437,23 +435,123 @@ it("saves comments in the notes file, sends them to the agent, and converts betw
     await screen.getByRole("textbox", { name: "PDF note", exact: true }).fill("Keep this, revised");
     await vi.waitFor(() => expect(savedComments()).toEqual(["Keep this, revised"]));
 
-    await toggle("For the agent").click();
     await sendButton(1).click();
     await vi.waitFor(() => expect(send).toHaveBeenCalledTimes(1));
     expect(send.mock.calls[0]![0]).toContain('"type": "comment"');
     expect(send.mock.calls[0]![0]).toContain('"notesFile": "/work/paper.pdf.notes.json"');
-    await expect.element(sendButton(0)).toBeDisabled();
     expect(savedComments()).toEqual(["Keep this, revised"]);
 
-    // Turning off the only target switches to the other: the comment becomes a message,
-    // gone from the notes file.
-    await toggle("Save as comment").click();
-    await expect.element(toggle("For the agent")).toHaveAttribute("aria-pressed", "true");
+    // Turning Comment off makes it a message again, gone from the notes file.
+    await commentToggle().click();
+    await expect.element(commentToggle()).toHaveAttribute("aria-pressed", "false");
     await vi.waitFor(() => expect(file).toBeNull());
     await expect.element(sendButton(1)).toBeEnabled();
     await screen.getByRole("button", { name: "Message: Keep this, revised", exact: true }).click();
     await screen.getByRole("button", { name: "Delete message", exact: true }).click();
     await expect.element(sendButton(0)).toBeDisabled();
+  } finally {
+    URL.revokeObjectURL(url);
+  }
+});
+
+it("shows comments other readers embedded and imports them into the notes file", async () => {
+  setup(0);
+  const { PDFDocument, PDFHexString, StandardFonts } = await import("pdf-lib");
+  const source = await PDFDocument.create();
+  const page = source.addPage([600, 800]);
+  page.drawText("Reviewed claim", {
+    x: 60,
+    y: 700,
+    size: 24,
+    font: await source.embedFont(StandardFonts.Helvetica),
+  });
+  page.node.addAnnot(
+    source.context.register(
+      source.context.obj({
+        Type: "Annot",
+        Subtype: "Highlight",
+        Rect: [60, 690, 300, 725],
+        QuadPoints: [60, 725, 300, 725, 60, 690, 300, 690],
+        Contents: PDFHexString.fromText("Needs a citation"),
+        T: PDFHexString.fromText("Reviewer 2"),
+        C: [1, 1, 0],
+      }),
+    ),
+  );
+  const url = URL.createObjectURL(
+    new Blob([(await source.save()).slice()], { type: "application/pdf" }),
+  );
+  const threadRef = {
+    environmentId: EnvironmentId.make("import-test"),
+    threadId: ThreadId.make(randomUUID()),
+  };
+  let file: string | null = null;
+  const notesStore = {
+    key: `notes:${randomUUID()}`,
+    pdfPath: "/work/reviewed.pdf",
+    notesPath: "/work/reviewed.pdf.notes.json",
+    read: async () => file,
+    write: async (contents: string) => {
+      file = contents;
+    },
+    remove: async () => {
+      file = null;
+    },
+  };
+  try {
+    await using screen = await render(
+      <PdfCommentChatContext value={{ threadRef, send: async () => {} }}>
+        <div style={{ width: 700, height: 600, display: "flex" }}>
+          <PdfViewer
+            src={url}
+            title="reviewed.pdf"
+            documentId="/work/reviewed.pdf"
+            threadRef={threadRef}
+            notesStore={notesStore}
+          />
+        </div>
+      </PdfCommentChatContext>,
+    );
+    await vi.waitFor(() => expect(screen.container.querySelector("canvas")).not.toBeNull());
+    if (
+      screen
+        .getByRole("button", { name: "PDF comments", exact: true })
+        .element()
+        .getAttribute("aria-pressed") !== "true"
+    ) {
+      await screen.getByRole("button", { name: "PDF comments", exact: true }).click();
+    }
+    await expect
+      .element(screen.getByRole("button", { name: "Import 1 embedded PDF comment", exact: true }))
+      .toBeEnabled();
+    await screen
+      .getByRole("button", { name: "PDF comment: Needs a citation", exact: true })
+      .click();
+    await expect
+      .element(screen.getByText("Embedded in the PDF by Reviewer 2, not imported"))
+      .toBeVisible();
+    await screen.getByRole("button", { name: "Import comment", exact: true }).click();
+    await vi.waitFor(() =>
+      expect(JSON.parse(file ?? "{}").notes).toEqual([
+        expect.objectContaining({
+          page: 1,
+          comment: "Needs a citation",
+          quote: "Reviewed claim",
+          author: "Reviewer 2",
+        }),
+      ]),
+    );
+    await expect
+      .element(screen.getByRole("button", { name: "Comment: Needs a citation", exact: true }))
+      .toBeInTheDocument();
+    expect(
+      screen.container.querySelector('button[data-pdf-comment-mark][data-kind="embedded"]'),
+    ).toBeNull();
+    await expect
+      .element(
+        screen.getByRole("button", { name: "No embedded PDF comments to import", exact: true }),
+      )
+      .toBeDisabled();
   } finally {
     URL.revokeObjectURL(url);
   }

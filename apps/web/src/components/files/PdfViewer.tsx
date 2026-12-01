@@ -5,7 +5,8 @@ import * as Schema from "effect/Schema";
 import { useLocalStorage } from "~/hooks/useLocalStorage";
 import { useRightPanelStore } from "~/rightPanelStore";
 import { usePdfReview } from "./usePdfReview";
-import { mergePdfRects, type PdfNotesStore } from "./pdfReview";
+import { mergePdfRects, type PdfComment, type PdfNotesStore } from "./pdfReview";
+import { isSamePdfComment, readEmbeddedPdfComments } from "./pdfEmbeddedComments";
 import {
   useEffect,
   useEffectEvent,
@@ -23,6 +24,7 @@ import {
   ScanIcon,
   MoonIcon,
   MessageSquareIcon,
+  ImportIcon,
 } from "lucide-react";
 import { Input } from "~/components/ui/input";
 import { observeResize } from "~/lib/observeResize";
@@ -204,11 +206,6 @@ export default function PdfViewer(props: {
   onViewChange?: (view: PdfViewState) => void;
 }) {
   const [dark, setDark] = useLocalStorage("t3code:pdfjs-dark:v1", false, Schema.Boolean);
-  const review = usePdfReview(
-    props.documentId ?? props.positionKey ?? props.title,
-    props.threadRef,
-    props.notesStore,
-  );
   const [sourceError, setSourceError] = useState<string | null>(null);
   const searchingSource = useRef(false);
   const [savedPosition] = useState(() =>
@@ -218,6 +215,29 @@ export default function PdfViewer(props: {
     () => savedPosition ?? props.initialView ?? { page: 0, offset: 0, zoom: null, left: 0 },
   );
   const [pdf, setPdf] = useState<PDFDocumentProxy | null>(null);
+  const [embedded, setEmbedded] = useState<{
+    pdf: PDFDocumentProxy;
+    comments: readonly PdfComment[];
+  } | null>(null);
+  const embeddedComments = embedded && embedded.pdf === pdf ? embedded.comments : [];
+  const review = usePdfReview(
+    props.documentId ?? props.positionKey ?? props.title,
+    props.threadRef,
+    props.notesStore,
+    embeddedComments,
+  );
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- reads the comments other readers embedded in the loaded pdf.js document, which lives outside React.
+  useEffect(() => {
+    if (!pdf) return;
+    const controller = new AbortController();
+    readEmbeddedPdfComments(pdf, controller.signal).then(
+      (comments) => {
+        if (!controller.signal.aborted) setEmbedded({ pdf, comments });
+      },
+      () => {},
+    );
+    return () => controller.abort();
+  }, [pdf]);
   const [error, setError] = useState<string | null>(null);
   const [revision, setRevision] = useState(0);
   const [ratios, setRatios] = useState<readonly number[]>([]);
@@ -557,7 +577,24 @@ export default function PdfViewer(props: {
           </>
         ) : null}
         <span className="ml-auto" />
-        <PdfExportAction pdf={pdf} title={props.title} comments={review.comments} />
+        <FileSurfaceAction
+          label={
+            review.importableCount
+              ? `Import ${review.importableCount} embedded PDF ${review.importableCount === 1 ? "comment" : "comments"}`
+              : "No embedded PDF comments to import"
+          }
+          disabled={!review.importableCount || !review.canImport}
+          onPress={review.importAll}
+        >
+          <ImportIcon className="size-3.5" />
+        </FileSurfaceAction>
+        <PdfExportAction
+          pdf={pdf}
+          title={props.title}
+          comments={review.comments.filter(
+            (comment) => !embeddedComments.some((entry) => isSamePdfComment(entry, comment)),
+          )}
+        />
         <FileSurfaceAction label="Dark reading mode" pressed={dark} onPress={() => setDark(!dark)}>
           <MoonIcon className="size-3.5" />
         </FileSurfaceAction>
@@ -722,6 +759,9 @@ export default function PdfViewer(props: {
                       active={review.activeNoteId === mark.note.id}
                       onEdit={() => review.edit(mark)}
                       onDelete={() => review.remove(mark)}
+                      onImport={
+                        review.canImport ? () => review.importComment(mark.note.id) : undefined
+                      }
                     />
                   ))}
                 <PdfPage

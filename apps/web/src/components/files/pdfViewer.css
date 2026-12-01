@@ -56,17 +56,18 @@ button[data-pdf-comment-mark] {
   z-index: 10;
   border: 0;
   padding: 0;
-  background: #ffc8002e;
+  /* Messages for the agent are green, like the send button. */
+  background: color-mix(in srgb, var(--success) 22%, transparent);
   cursor: pointer;
 }
-/* Saved comments are green; messages for the agent keep the yellow, and queued comments
-   carry the same yellow as an underline, since they go to the agent with the messages. */
+/* Saved comments are yellow, like the Comment toggle when on. */
 button[data-pdf-comment-mark][data-kind="comment"] {
-  background: #2fb3412e;
+  background: color-mix(in srgb, var(--warning) 28%, transparent);
 }
 
-button[data-pdf-comment-mark][data-kind="comment"][data-queued] {
-  box-shadow: inset 0 -2px 0 #e0a800;
+/* Comments embedded in the PDF by other readers, not yet imported, are blue. */
+button[data-pdf-comment-mark][data-kind="embedded"] {
+  background: color-mix(in srgb, var(--info) 22%, transparent);
 }
 
 button[data-pdf-comment-mark]:focus-visible {

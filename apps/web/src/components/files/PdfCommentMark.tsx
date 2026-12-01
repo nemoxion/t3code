@@ -8,13 +8,16 @@ export function PdfCommentMark(props: {
   active: boolean;
   onEdit: () => void;
   onDelete: () => void;
+  /** Imports an embedded comment; absent when the PDF's comments cannot be saved. */
+  onImport?: (() => void) | undefined;
 }) {
   const [open, setOpen] = useState(false);
-  const { kind, note, queued } = props.mark;
+  const { kind, note } = props.mark;
   const rects = note.rects?.length
     ? note.rects
     : [{ x: note.fx, y: note.fy, width: 0.025, height: 0.02 }];
-  const label = kind === "comment" ? "Comment" : "Message";
+  const label = kind === "message" ? "Message" : kind === "embedded" ? "PDF comment" : "Comment";
+  const by = props.mark.author ? ` by ${props.mark.author}` : "";
   return (
     <Popover open={open} onOpenChange={setOpen}>
       {rects.map((rect) => (
@@ -25,7 +28,6 @@ export function PdfCommentMark(props: {
               type="button"
               data-pdf-comment-mark
               data-kind={kind}
-              data-queued={queued || undefined}
               data-active={props.active || undefined}
             />
           }
@@ -52,31 +54,45 @@ export function PdfCommentMark(props: {
           <p className="my-2 text-xs text-muted-foreground">
             {kind === "message"
               ? "Message for the agent, not sent yet"
-              : queued
-                ? "Saved comment, also goes to the agent"
-                : "Saved comment"}
+              : kind === "embedded"
+                ? `Embedded in the PDF${by}, not imported`
+                : `Saved comment${by}`}
           </p>
-          <div className="flex flex-wrap gap-2">
-            <Button
-              size="xs"
-              onClick={() => {
-                props.onEdit();
-                setOpen(false);
-              }}
-            >
-              Edit {label.toLowerCase()}
-            </Button>
-            <Button
-              size="xs"
-              variant="ghost"
-              onClick={() => {
-                props.onDelete();
-                setOpen(false);
-              }}
-            >
-              Delete {label.toLowerCase()}
-            </Button>
-          </div>
+          {kind === "embedded" ? (
+            props.onImport ? (
+              <Button
+                size="xs"
+                onClick={() => {
+                  props.onImport?.();
+                  setOpen(false);
+                }}
+              >
+                Import comment
+              </Button>
+            ) : null
+          ) : (
+            <div className="flex flex-wrap gap-2">
+              <Button
+                size="xs"
+                onClick={() => {
+                  props.onEdit();
+                  setOpen(false);
+                }}
+              >
+                Edit {label.toLowerCase()}
+              </Button>
+              <Button
+                size="xs"
+                variant="ghost"
+                onClick={() => {
+                  props.onDelete();
+                  setOpen(false);
+                }}
+              >
+                Delete {label.toLowerCase()}
+              </Button>
+            </div>
+          )}
         </div>
       </PopoverPopup>
     </Popover>

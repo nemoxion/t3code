@@ -1,8 +1,8 @@
 import type { PDFDocumentProxy } from "pdfjs-dist";
 import type { PdfComment } from "./pdfReview";
 
-/** Light green, like the comment marks in the viewer; readers blend highlights over the text. */
-const COMMENT_COLOR = [0.56, 0.87, 0.6];
+/** Yellow, like the comment marks in the viewer; readers blend highlights over the text. */
+const COMMENT_COLOR = [1, 0.85, 0.3];
 const NOTE_ICON_SIZE = 18;
 
 /**

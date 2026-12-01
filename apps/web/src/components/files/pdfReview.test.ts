@@ -31,7 +31,7 @@ it("removes only the delivered version and preserves notes added while sending",
   expect(message).not.toContain('"sent"');
 });
 
-it("names messages and queued comments apart, with the PDF and notes file", () => {
+it("names messages and comments apart, with the PDF and notes file", () => {
   const note: PdfNote = { id: "a", page: 1, fx: 0, fy: 0, text: "Q", comment: "Ask", sent: false };
   const saved = { ...note, id: "b", comment: "Keep" };
   const message = pdfReviewMessage("doc", [note], [saved], {
