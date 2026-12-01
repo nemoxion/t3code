@@ -253,14 +253,14 @@ export function pdfNoteContextRecord(note: {
   readonly author?: string | undefined;
   readonly anchor?: { readonly x: number; readonly y: number } | undefined;
 }): PdfNoteContextRecord {
-  const quote = note.quote.replace(/\s+/g, " ").trim();
-  const subject = quote || note.text.replace(/\s+/g, " ").trim();
+  // The note itself names the chip; the quoted text is in its details.
+  const subject = note.text.replace(/\s+/g, " ").trim() || note.quote.replace(/\s+/g, " ").trim();
   return {
     version: 1,
     kind: "pdf-note",
     contextId: toKindScopedComposerContextId("pdf-note", note.id),
     label: sanitizeComposerContextLabel(
-      `p. ${note.page} ${subject.length > 60 ? `${subject.slice(0, 59)}…` : subject}`,
+      `p. ${note.page}: ${subject.length > 60 ? `${subject.slice(0, 59)}…` : subject}`,
       "pdf-note",
     ),
     path: note.path,

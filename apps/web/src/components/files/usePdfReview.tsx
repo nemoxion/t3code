@@ -3,7 +3,7 @@ import { cn, randomUUID } from "~/lib/utils";
 import { Tooltip, TooltipPopup, TooltipTrigger } from "~/components/ui/tooltip";
 import { type ReactNode, use, useRef, useState } from "react";
 import type { ScopedThreadRef } from "@t3tools/contracts";
-import { BotIcon, StickyNoteIcon } from "lucide-react";
+import { BotIcon, SendHorizontalIcon, StickyNoteIcon } from "lucide-react";
 import { ComposerSurface } from "~/components/chat/ComposerSurface";
 import { Textarea } from "~/components/ui/textarea";
 import {
@@ -38,10 +38,11 @@ export interface PdfNoteMark {
   readonly author?: string | undefined;
 }
 
-/** An icon toggle, yellow like comment marks when on. */
-function CommentToggle(props: {
+/** An icon toggle, colored when on: yellow like comment marks, or green like the send button. */
+function NoteToggle(props: {
   label: string;
   hint: string;
+  color: "comment" | "send";
   pressed: boolean;
   disabled?: boolean;
   onToggle: () => void;
@@ -55,7 +56,9 @@ function CommentToggle(props: {
             type="button"
             className={cn(
               "flex size-8 shrink-0 cursor-pointer items-center justify-center rounded-full text-muted-foreground outline-none hover:bg-accent hover:text-foreground focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring disabled:pointer-events-none disabled:opacity-50",
-              "aria-pressed:bg-warning/20 aria-pressed:text-warning-foreground",
+              props.color === "comment"
+                ? "aria-pressed:bg-warning/20 aria-pressed:text-warning-foreground"
+                : "aria-pressed:bg-success/15 aria-pressed:text-success-foreground",
             )}
             aria-pressed={props.pressed}
             aria-label={props.label}
@@ -98,12 +101,22 @@ export function usePdfReview(
   const [draftActive, setDraftActive] = useState(false);
   const input = useRef<HTMLTextAreaElement>(null);
   const [error, setError] = useState<string | null>(null);
+  const [sending, setSending] = useState(false);
+  const busy = useRef(false);
+  // Send straight to the chat, or only add the notes to the prompt to send with a question.
+  const [sendDirectly, setSendDirectly] = useLocalStorage(
+    "t3code:pdfjs-send-directly:v1",
+    false,
+    Schema.Boolean,
+  );
   const canSend =
     chat &&
     threadRef &&
     chat.threadRef.environmentId === threadRef.environmentId &&
     chat.threadRef.threadId === threadRef.threadId;
   const canComment = saved.status === "ready";
+  const canSendDirectly = !!(canSend && chat.sendNotes);
+  const direct = sendDirectly && canSendDirectly;
   const editingMessage =
     editing?.kind === "message" ? notes.find((note) => note.id === editing.id) : undefined;
   const editingComment =
@@ -116,10 +129,10 @@ export function usePdfReview(
   const outgoingCount = pending.length + (editingComment?.comment.trim() ? 1 : 0);
 
   /**
-   * Hands the collected messages and the comment being edited to the chat composer as chips, so
-   * the user can add a question and send them together. Messages leave the PDF; comments stay.
+   * Hands the collected messages and the comment being edited to the chat as chips: sent at once,
+   * or added to the prompt to send with a question. Messages leave the PDF; comments stay.
    */
-  const send = (text?: string) => {
+  const send = async (text?: string) => {
     const messages =
       text === undefined || !editingMessage
         ? pending
@@ -137,10 +150,13 @@ export function usePdfReview(
         : { ...editingComment, comment: text }
       : undefined;
     const comments = comment?.comment.trim() ? [comment] : [];
-    if (!canSend || (!messages.length && !comments.length)) return;
+    if (!canSend || busy.current || (!messages.length && !comments.length)) return;
     const path = notesStore?.pdfPath ?? documentId;
+    const deliver = direct && chat.sendNotes ? chat.sendNotes : chat.addNotes;
+    busy.current = true;
+    setSending(true);
     try {
-      chat.addNotes([
+      await deliver([
         ...messages.map((note) =>
           pdfNoteContextRecord({
             id: note.id,
@@ -172,6 +188,8 @@ export function usePdfReview(
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : String(cause));
     }
+    busy.current = false;
+    setSending(false);
   };
 
   const updateText = (text: string) => {
@@ -261,8 +279,8 @@ export function usePdfReview(
             onKeyDown={(event) => {
               if (event.key !== "Enter" || event.shiftKey || event.nativeEvent.isComposing) return;
               event.preventDefault();
-              if (speech) speech.submitAfterDictation((text) => send(text));
-              else send();
+              if (speech) speech.submitAfterDictation((text) => void send(text));
+              else void send();
             }}
             placeholder={
               isComment ? "Comment on this selection…" : "Message the agent about this selection…"
@@ -275,15 +293,30 @@ export function usePdfReview(
           />
           <>
             {speech ? <TextFieldSpeechControls speech={speech} /> : null}
-            <CommentToggle
+            <NoteToggle
               label="Save as comment"
               hint="Comment: saved in the PDF's notes file. Off: a message for the agent only."
+              color="comment"
               pressed={isComment}
               disabled={!canComment}
               onToggle={() => setComment(!isComment)}
             >
               <StickyNoteIcon className="size-4" />
-            </CommentToggle>
+            </NoteToggle>
+            <NoteToggle
+              label="Send directly"
+              hint={
+                canSendDirectly
+                  ? "On: notes go to the chat at once. Off: they wait in the prompt for your question."
+                  : "Notes can go to the chat at once only in a started thread."
+              }
+              color="send"
+              pressed={direct}
+              disabled={!canSendDirectly}
+              onToggle={() => setSendDirectly(!sendDirectly)}
+            >
+              <SendHorizontalIcon className="size-4" />
+            </NoteToggle>
             {outgoingCount ? (
               <span
                 aria-label={`${outgoingCount} note(s) for the agent`}
@@ -295,11 +328,20 @@ export function usePdfReview(
             <button
               type="button"
               className="flex size-8 shrink-0 cursor-pointer items-center justify-center rounded-full bg-success text-white shadow-xs shadow-success/24 outline-none transition-[scale] hover:bg-success/85 focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring disabled:pointer-events-none disabled:bg-foreground/12 disabled:text-muted-foreground disabled:shadow-none"
-              aria-label={`Add ${outgoingCount} note(s) to the chat`}
-              disabled={
-                !canSend || (!outgoingCount && !speech?.blocksSubmission) || speech?.preparing
+              aria-label={
+                direct
+                  ? `Send ${outgoingCount} note(s) to the chat`
+                  : `Add ${outgoingCount} note(s) to the prompt`
               }
-              onClick={() => (speech ? speech.submitAfterDictation((text) => send(text)) : send())}
+              disabled={
+                !canSend ||
+                (!outgoingCount && !speech?.blocksSubmission) ||
+                sending ||
+                speech?.preparing
+              }
+              onClick={() =>
+                speech ? speech.submitAfterDictation((text) => void send(text)) : void send()
+              }
             >
               <BotIcon className="size-4" />
             </button>

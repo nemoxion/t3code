@@ -252,13 +252,16 @@ it("collects PDF messages and hands them to the chat as notes", async () => {
   setup(0);
   const url = URL.createObjectURL(testPdf());
   const addNotes = vi.fn<(records: ReadonlyArray<PdfNoteContextRecord>) => void>();
+  const sendNotes = vi
+    .fn<(records: ReadonlyArray<PdfNoteContextRecord>) => Promise<void>>()
+    .mockResolvedValue();
   const threadRef = {
     environmentId: EnvironmentId.make("review-test"),
     threadId: ThreadId.make(randomUUID()),
   };
   try {
     await using screen = await render(
-      <PdfCommentChatContext value={{ threadRef, addNotes }}>
+      <PdfCommentChatContext value={{ threadRef, addNotes, sendNotes }}>
         <div style={{ width: 700, height: 600, display: "flex" }}>
           <PdfViewer
             src={url}
@@ -307,7 +310,7 @@ it("collects PDF messages and hands them to the chat as notes", async () => {
     expect(screen.container.querySelector("[data-pdf-comment-selection]")).toBeNull();
 
     const addButton = (count: number) =>
-      screen.getByRole("button", { name: `Add ${count} note(s) to the chat`, exact: true });
+      screen.getByRole("button", { name: `Add ${count} note(s) to the prompt`, exact: true });
     await screen.getByRole("button", { name: "Message: Explain this result", exact: true }).click();
     await expect
       .element(screen.getByRole("button", { name: "Edit message", exact: true }))
@@ -335,8 +338,19 @@ it("collects PDF messages and hands them to the chat as notes", async () => {
         path: "/work/paper.pdf",
         page: 1,
         text: "Final feedback",
+        label: "p. 1: Final feedback",
       }),
     ]);
+
+    // With Send directly on, the next note goes to the chat as a message at once.
+    await screen.getByRole("button", { name: "Send directly", exact: true }).click();
+    await screen.getByRole("textbox", { name: "PDF note", exact: true }).fill("Send this now");
+    await screen.getByRole("button", { name: "Send 1 note(s) to the chat", exact: true }).click();
+    await vi.waitFor(() => expect(sendNotes).toHaveBeenCalledTimes(1));
+    expect(sendNotes.mock.calls[0]![0]).toEqual([
+      expect.objectContaining({ note: "message", text: "Send this now" }),
+    ]);
+    expect(addNotes).toHaveBeenCalledTimes(1);
   } finally {
     URL.revokeObjectURL(url);
   }
@@ -411,7 +425,7 @@ it("saves comments in the notes file, sends the edited one to the agent, and con
       );
     });
     const sendButton = (count: number) =>
-      screen.getByRole("button", { name: `Add ${count} note(s) to the chat`, exact: true });
+      screen.getByRole("button", { name: `Add ${count} note(s) to the prompt`, exact: true });
     const commentToggle = () =>
       screen.getByRole("button", { name: "Save as comment", exact: true });
     await screen.getByRole("textbox", { name: "PDF note", exact: true }).fill("Keep this");

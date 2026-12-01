@@ -252,7 +252,11 @@ import {
   DraftId,
 } from "../composerDraftStore";
 import { type TerminalContextDraft } from "../lib/terminalContext";
-import { collectInlineContextIds } from "../lib/composerContextReferences";
+import {
+  collectInlineContextIds,
+  formatInlineContextReference,
+} from "../lib/composerContextReferences";
+import { pdfNoteContextReference } from "../lib/composerContextRecords";
 import { selectThreadTerminalUiState, useTerminalUiStateStore } from "../terminalUiStateStore";
 import { useKnownTerminalSessions, useThreadRunningTerminalIds } from "../state/terminalSessions";
 import { useEnvironmentQueryRefresh } from "../state/query";
@@ -3295,6 +3299,35 @@ export default function ChatView(props: ChatViewProps) {
         threadRef: activeThreadRef,
         addNotes: (records: ReadonlyArray<PdfNoteContextRecord>) =>
           useComposerDraftStore.getState().addPdfNotes(composerDraftTarget, records),
+        sendNotes:
+          isServerThread && activeThreadId !== null
+            ? async (records: ReadonlyArray<PdfNoteContextRecord>) => {
+                const result = await startThreadTurn({
+                  environmentId,
+                  input: {
+                    threadId: activeThreadId,
+                    message: {
+                      messageId: newMessageId(),
+                      role: "user",
+                      text: records
+                        .map((record) =>
+                          formatInlineContextReference(pdfNoteContextReference(record)),
+                        )
+                        .join("\n"),
+                      context: { version: 1, records: [...records] },
+                      attachments: [],
+                    },
+                    runtimeMode,
+                    interactionMode: DEFAULT_INTERACTION_MODE,
+                    dispatchMode: "queue",
+                  },
+                });
+                if (result._tag === "Failure") {
+                  const error = squashAtomCommandFailure(result);
+                  throw error instanceof Error ? error : new Error("Could not send the PDF notes.");
+                }
+              }
+            : undefined,
       }
     : null;
   const rightPanelContent = (
