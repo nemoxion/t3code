@@ -3,6 +3,7 @@ import { randomUUID } from "~/lib/utils";
 import { EnvironmentId, ThreadId, type PdfNoteContextRecord } from "@t3tools/contracts";
 import { PdfCommentChatContext } from "./PdfCommentChatContext";
 import { expect, it, vi } from "vite-plus/test";
+import { cdp } from "vite-plus/test/browser";
 import { act, render } from "../../../test/render";
 import "~/index.css";
 
@@ -819,11 +820,62 @@ it("covers the text layer with an end-of-content block only while a selection is
     const page = layer.getBoundingClientRect();
     // Resting below the page, it takes no hits; pressed, it spans the layer.
     expect(end.getBoundingClientRect().top).toBeGreaterThanOrEqual(page.bottom - 1);
-    layer.dispatchEvent(new PointerEvent("pointerdown", { bubbles: true }));
+    const range = document.createRange();
+    range.selectNodeContents(layer.querySelector("span")!);
+    window.getSelection()!.removeAllRanges();
+    window.getSelection()!.addRange(range);
+    await vi.waitFor(() => expect(layer.hasAttribute("data-selecting")).toBe(true));
     expect(end.getBoundingClientRect().top).toBeCloseTo(page.top, 0);
     expect(end.getBoundingClientRect().height).toBeCloseTo(page.height, 0);
     document.dispatchEvent(new PointerEvent("pointerup", { bubbles: true }));
     expect(layer.hasAttribute("data-selecting")).toBe(false);
+    window.getSelection()!.removeAllRanges();
+  } finally {
+    URL.revokeObjectURL(url);
+  }
+});
+
+it("selects text by dragging across it, also into the gap beside it", async () => {
+  const url = URL.createObjectURL(testPdf());
+  try {
+    await using screen = await render(
+      <div className="flex h-[400px] w-[500px]">
+        <PdfViewer src={url} title="Dragged PDF" />
+      </div>,
+    );
+    await expect.element(screen.getByText("1 / 2 pages"), { timeout: 10_000 }).toBeVisible();
+    const spans = await vi.waitFor(() => {
+      const found = Array.from(
+        screen.container.querySelectorAll<HTMLElement>(
+          '[data-pdf-page="1"] [data-pdf-text-layer] span',
+        ),
+      ).filter((node) => node.textContent?.trim());
+      expect(found.length).toBeGreaterThan(1);
+      return found;
+    });
+    const first = spans[0]!.getBoundingClientRect();
+    const last = spans.at(-1)!.getBoundingClientRect();
+    const frame = window.frameElement?.getBoundingClientRect();
+    const mouse = (type: "mousePressed" | "mouseMoved" | "mouseReleased", x: number, y: number) =>
+      cdp().send("Input.dispatchMouseEvent", {
+        type,
+        x: x + (frame?.left ?? 0),
+        y: y + (frame?.top ?? 0),
+        button: "left",
+        buttons: type === "mouseReleased" ? 0 : 1,
+        clickCount: 1,
+      });
+    const y = first.top + first.height / 2;
+    await mouse("mousePressed", first.left + 1, y);
+    await mouse("mouseMoved", last.right - 5, y);
+    // Mid-drag, the text still takes the pointer; only the empty page falls to the block.
+    expect(document.elementFromPoint(first.left + 5, y)?.tagName).toBe("SPAN");
+    expect(document.elementFromPoint(last.right + 30, y)?.className).toBe("endOfContent");
+    // Past the end of the line, in the empty page beside the text.
+    await mouse("mouseMoved", last.right + 30, y);
+    await mouse("mouseReleased", last.right + 30, y);
+    // The drag keeps its selection while the pointer is over the empty page beside the text.
+    expect(window.getSelection()!.toString()).toMatch(/^Quarterly outloo/);
   } finally {
     URL.revokeObjectURL(url);
   }

@@ -172,17 +172,26 @@ function PdfPage(props: {
       void Promise.allSettled([paint?.promise]).then(() => loadedPage?.cleanup());
     };
   }, [pdf, index, width, onSize, onError]);
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Marks the text layer as selecting from a press until the pointer or selection ends, for the end-of-content block.
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Marks the text layer as selecting while a selection runs through it, for the end-of-content block; set only once the selection exists, since the block would take the press itself.
   useEffect(() => {
     const node = text.current;
     if (!node) return;
-    const start = () => node.setAttribute("data-selecting", "");
+    const update = () => {
+      const selection = document.getSelection();
+      const inside =
+        !!selection &&
+        !selection.isCollapsed &&
+        selection.rangeCount > 0 &&
+        selection.getRangeAt(0).intersectsNode(node);
+      if (inside) node.setAttribute("data-selecting", "");
+      else node.removeAttribute("data-selecting");
+    };
     const stop = () => node.removeAttribute("data-selecting");
-    node.addEventListener("pointerdown", start);
+    document.addEventListener("selectionchange", update);
     document.addEventListener("pointerup", stop);
     window.addEventListener("blur", stop);
     return () => {
-      node.removeEventListener("pointerdown", start);
+      document.removeEventListener("selectionchange", update);
       document.removeEventListener("pointerup", stop);
       window.removeEventListener("blur", stop);
     };

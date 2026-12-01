@@ -51,11 +51,15 @@
 [data-pdf-text-layer] br::selection {
   background: transparent;
 }
+/* Its own stacking context, so the end-of-content block can sit behind the text. */
+[data-pdf-text-layer] {
+  isolation: isolate;
+}
 [data-pdf-text-layer] .endOfContent {
   display: block;
   position: absolute;
   inset: 100% 0 0;
-  z-index: 0;
+  z-index: -1;
   cursor: default;
   user-select: none;
 }
