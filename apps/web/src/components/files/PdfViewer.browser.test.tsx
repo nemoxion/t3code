@@ -3,7 +3,7 @@ import { randomUUID } from "~/lib/utils";
 import { EnvironmentId, ThreadId, type PdfNoteContextRecord } from "@t3tools/contracts";
 import { PdfCommentChatContext } from "./PdfCommentChatContext";
 import { expect, it, vi } from "vite-plus/test";
-import { cdp } from "vite-plus/test/browser";
+import { cdp, userEvent } from "vite-plus/test/browser";
 import { act, render } from "../../../test/render";
 import "~/index.css";
 
@@ -343,10 +343,9 @@ it("collects PDF messages and hands them to the chat as notes", async () => {
       }),
     ]);
 
-    // With Send directly on, the next note goes to the chat as a message at once.
-    await screen.getByRole("button", { name: "Send directly", exact: true }).click();
+    // Enter sends the next note to the chat at once, as a message.
     await screen.getByRole("textbox", { name: "PDF note", exact: true }).fill("Send this now");
-    await screen.getByRole("button", { name: "Send 1 note(s) to the chat", exact: true }).click();
+    await userEvent.keyboard("{Enter}");
     await vi.waitFor(() => expect(sendNotes).toHaveBeenCalledTimes(1));
     expect(sendNotes.mock.calls[0]![0]).toEqual([
       expect.objectContaining({ note: "message", text: "Send this now" }),

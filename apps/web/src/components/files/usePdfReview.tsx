@@ -1,9 +1,10 @@
 import * as Schema from "effect/Schema";
 import { cn, randomUUID } from "~/lib/utils";
 import { Tooltip, TooltipPopup, TooltipTrigger } from "~/components/ui/tooltip";
-import { type ReactNode, use, useRef, useState } from "react";
+import { type ReactNode, type RefObject, use, useEffect, useRef, useState } from "react";
+import { isCommandPaletteOpen } from "~/commandPaletteBus";
 import type { ScopedThreadRef } from "@t3tools/contracts";
-import { BotIcon, SendHorizontalIcon, StickyNoteIcon } from "lucide-react";
+import { BotIcon, StickyNoteIcon } from "lucide-react";
 import { ComposerSurface } from "~/components/chat/ComposerSurface";
 import { Textarea } from "~/components/ui/textarea";
 import {
@@ -36,6 +37,42 @@ export interface PdfNoteMark {
   readonly note: PdfNote;
   /** Who wrote it, for embedded and imported comments. */
   readonly author?: string | undefined;
+}
+
+/**
+ * While dictating, Enter ends the recording and sends the note to the chat, as in the composer,
+ * wherever the focus is in the panel (the text field handles its own Enter).
+ */
+function DictationEnter(props: {
+  speech: TextFieldSpeech;
+  panel: RefObject<HTMLElement | null>;
+  onSend: (text: string) => void;
+}) {
+  const latest = useRef(props);
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- publishes the committed speech state and handler to the window keydown listener
+  useEffect(() => {
+    latest.current = props;
+  });
+  const active = props.speech.blocksSubmission && !props.speech.preparing;
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- subscribes to window keydown while dictation owns submission
+  useEffect(() => {
+    if (!active) return;
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key !== "Enter" || event.shiftKey || event.isComposing) return;
+      if (event.defaultPrevented || isCommandPaletteOpen()) return;
+      const target = event.target;
+      if (!(target instanceof Element)) return;
+      const outside = target === document.body || target === document.documentElement;
+      if (!outside && !latest.current.panel.current?.contains(target)) return;
+      if (target.closest("textarea, input")) return;
+      event.preventDefault();
+      event.stopPropagation();
+      latest.current.speech.submitAfterDictation(latest.current.onSend);
+    };
+    window.addEventListener("keydown", onKeyDown, true);
+    return () => window.removeEventListener("keydown", onKeyDown, true);
+  }, [active]);
+  return null;
 }
 
 /** An icon toggle, colored when on: yellow like comment marks, or green like the send button. */
@@ -100,15 +137,10 @@ export function usePdfReview(
   const [editing, setEditing] = useState<{ kind: PdfNoteKind; id: string } | null>(null);
   const [draftActive, setDraftActive] = useState(false);
   const input = useRef<HTMLTextAreaElement>(null);
+  const panel = useRef<HTMLElement>(null);
   const [error, setError] = useState<string | null>(null);
   const [sending, setSending] = useState(false);
   const busy = useRef(false);
-  // Send straight to the chat, or only add the notes to the prompt to send with a question.
-  const [sendDirectly, setSendDirectly] = useLocalStorage(
-    "t3code:pdfjs-send-directly:v1",
-    false,
-    Schema.Boolean,
-  );
   const canSend =
     chat &&
     threadRef &&
@@ -116,7 +148,6 @@ export function usePdfReview(
     chat.threadRef.threadId === threadRef.threadId;
   const canComment = saved.status === "ready";
   const canSendDirectly = !!(canSend && chat.sendNotes);
-  const direct = sendDirectly && canSendDirectly;
   const editingMessage =
     editing?.kind === "message" ? notes.find((note) => note.id === editing.id) : undefined;
   const editingComment =
@@ -129,10 +160,11 @@ export function usePdfReview(
   const outgoingCount = pending.length + (editingComment?.comment.trim() ? 1 : 0);
 
   /**
-   * Hands the collected messages and the comment being edited to the chat as chips: sent at once,
-   * or added to the prompt to send with a question. Messages leave the PDF; comments stay.
+   * Hands the collected messages and the comment being edited to the chat as chips: Enter sends
+   * them at once, the button adds them to the prompt to send with a question (a thread that has
+   * not started can only take them into its prompt). Messages leave the PDF; comments stay.
    */
-  const send = async (text?: string) => {
+  const send = async (text?: string, to: "chat" | "prompt" = "prompt") => {
     const messages =
       text === undefined || !editingMessage
         ? pending
@@ -152,7 +184,7 @@ export function usePdfReview(
     const comments = comment?.comment.trim() ? [comment] : [];
     if (!canSend || busy.current || (!messages.length && !comments.length)) return;
     const path = notesStore?.pdfPath ?? documentId;
-    const deliver = direct && chat.sendNotes ? chat.sendNotes : chat.addNotes;
+    const deliver = to === "chat" && chat.sendNotes ? chat.sendNotes : chat.addNotes;
     busy.current = true;
     setSending(true);
     try {
@@ -262,6 +294,7 @@ export function usePdfReview(
       : null;
   const renderPanel = (speech?: TextFieldSpeech) => (
     <section
+      ref={panel}
       aria-label="PDF comments"
       data-pdf-comment-panel
       className="max-h-[40%] shrink-0 overflow-auto border-b border-border p-3 text-xs"
@@ -279,8 +312,8 @@ export function usePdfReview(
             onKeyDown={(event) => {
               if (event.key !== "Enter" || event.shiftKey || event.nativeEvent.isComposing) return;
               event.preventDefault();
-              if (speech) speech.submitAfterDictation((text) => void send(text));
-              else void send();
+              if (speech) speech.submitAfterDictation((text) => void send(text, "chat"));
+              else void send(undefined, "chat");
             }}
             placeholder={
               isComment ? "Comment on this selection…" : "Message the agent about this selection…"
@@ -292,7 +325,16 @@ export function usePdfReview(
             onChange={(event) => updateText(event.target.value)}
           />
           <>
-            {speech ? <TextFieldSpeechControls speech={speech} /> : null}
+            {speech ? (
+              <>
+                <DictationEnter
+                  speech={speech}
+                  panel={panel}
+                  onSend={(text) => void send(text, "chat")}
+                />
+                <TextFieldSpeechControls speech={speech} />
+              </>
+            ) : null}
             <NoteToggle
               label="Save as comment"
               hint="Comment: saved in the PDF's notes file. Off: a message for the agent only."
@@ -302,20 +344,6 @@ export function usePdfReview(
               onToggle={() => setComment(!isComment)}
             >
               <StickyNoteIcon className="size-4" />
-            </NoteToggle>
-            <NoteToggle
-              label="Send directly"
-              hint={
-                canSendDirectly
-                  ? "On: notes go to the chat at once. Off: they wait in the prompt for your question."
-                  : "Notes can go to the chat at once only in a started thread."
-              }
-              color="send"
-              pressed={direct}
-              disabled={!canSendDirectly}
-              onToggle={() => setSendDirectly(!sendDirectly)}
-            >
-              <SendHorizontalIcon className="size-4" />
             </NoteToggle>
             {outgoingCount ? (
               <span
@@ -331,11 +359,7 @@ export function usePdfReview(
                   <button
                     type="button"
                     className="flex size-8 shrink-0 cursor-pointer items-center justify-center rounded-full bg-success text-white shadow-xs shadow-success/24 outline-none transition-[scale] hover:bg-success/85 focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring disabled:pointer-events-none disabled:bg-foreground/12 disabled:text-muted-foreground disabled:shadow-none"
-                    aria-label={
-                      direct
-                        ? `Send ${outgoingCount} note(s) to the chat`
-                        : `Add ${outgoingCount} note(s) to the prompt`
-                    }
+                    aria-label={`Add ${outgoingCount} note(s) to the prompt`}
                     disabled={
                       !canSend ||
                       (!outgoingCount && !speech?.blocksSubmission) ||
@@ -343,7 +367,9 @@ export function usePdfReview(
                       speech?.preparing
                     }
                     onClick={() =>
-                      speech ? speech.submitAfterDictation((text) => void send(text)) : void send()
+                      speech
+                        ? speech.submitAfterDictation((text) => void send(text, "prompt"))
+                        : void send(undefined, "prompt")
                     }
                   />
                 }
@@ -351,8 +377,8 @@ export function usePdfReview(
                 <BotIcon className="size-4" />
               </TooltipTrigger>
               <TooltipPopup side="top">
-                {direct
-                  ? "Send the notes to the chat now (Enter)"
+                {canSendDirectly
+                  ? "Add the notes to the prompt, to send with your question. Enter sends them to the chat now."
                   : "Add the notes to the prompt, to send with your question (Enter)"}
               </TooltipPopup>
             </Tooltip>
