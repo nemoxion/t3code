@@ -3300,8 +3300,17 @@ export default function ChatView(props: ChatViewProps) {
         addNotes: (records: ReadonlyArray<PdfNoteContextRecord>) =>
           useComposerDraftStore.getState().addPdfNotes(composerDraftTarget, records),
         sendNotes:
-          isServerThread && activeThreadId !== null
-            ? async (records: ReadonlyArray<PdfNoteContextRecord>) => {
+          !isServerThread || activeThreadId === null
+            ? // A thread that has not started: put the notes into the draft and press the
+              // composer's send, which creates the thread, once the draft has committed.
+              async (records: ReadonlyArray<PdfNoteContextRecord>) => {
+                useComposerDraftStore.getState().addPdfNotes(composerDraftTarget, records);
+                await new Promise<void>((resolve) =>
+                  requestAnimationFrame(() => requestAnimationFrame(() => resolve())),
+                );
+                await onComposerSendStable();
+              }
+            : async (records: ReadonlyArray<PdfNoteContextRecord>) => {
                 const result = await startThreadTurn({
                   environmentId,
                   input: {
@@ -3326,8 +3335,7 @@ export default function ChatView(props: ChatViewProps) {
                   const error = squashAtomCommandFailure(result);
                   throw error instanceof Error ? error : new Error("Could not send the PDF notes.");
                 }
-              }
-            : undefined,
+              },
       }
     : null;
   const rightPanelContent = (

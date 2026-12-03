@@ -147,7 +147,6 @@ export function usePdfReview(
     chat.threadRef.environmentId === threadRef.environmentId &&
     chat.threadRef.threadId === threadRef.threadId;
   const canComment = saved.status === "ready";
-  const canSendDirectly = !!(canSend && chat.sendNotes);
   const editingMessage =
     editing?.kind === "message" ? notes.find((note) => note.id === editing.id) : undefined;
   const editingComment =
@@ -161,8 +160,7 @@ export function usePdfReview(
 
   /**
    * Hands the collected messages and the comment being edited to the chat as chips: Enter sends
-   * them at once, the button adds them to the prompt to send with a question (a thread that has
-   * not started can only take them into its prompt). Messages leave the PDF; comments stay.
+   * them at once, the button adds them to the prompt to send with a question. Messages leave the PDF; comments stay.
    */
   const send = async (text?: string, to: "chat" | "prompt" = "prompt") => {
     const messages =
@@ -377,9 +375,8 @@ export function usePdfReview(
                 <BotIcon className="size-4" />
               </TooltipTrigger>
               <TooltipPopup side="top">
-                {canSendDirectly
-                  ? "Add the notes to the prompt, to send with your question. Enter sends them to the chat now."
-                  : "Add the notes to the prompt, to send with your question (Enter)"}
+                Add the notes to the prompt, to send with your question. Enter sends them to the
+                chat now.
               </TooltipPopup>
             </Tooltip>
           </>
