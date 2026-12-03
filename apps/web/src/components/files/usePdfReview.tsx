@@ -13,6 +13,7 @@ import {
   type TextFieldSpeech,
 } from "~/speech/useTextFieldSpeech";
 import { useLocalStorage } from "~/hooks/useLocalStorage";
+import { useStableCallback } from "~/hooks/useStableCallback";
 import { PdfCommentChatContext } from "./PdfCommentChatContext";
 import {
   PdfNotes,
@@ -222,6 +223,10 @@ export function usePdfReview(
     setSending(false);
   };
 
+  // Dictation hands over its text only after the transcript has become the note, so the send that
+  // follows must see that render's notes, not the ones from when Enter was pressed.
+  const sendLatest = useStableCallback(send);
+
   const updateText = (text: string) => {
     if (editingComment) {
       saved.changeText(editingComment.id, text);
@@ -310,7 +315,7 @@ export function usePdfReview(
             onKeyDown={(event) => {
               if (event.key !== "Enter" || event.shiftKey || event.nativeEvent.isComposing) return;
               event.preventDefault();
-              if (speech) speech.submitAfterDictation((text) => void send(text, "chat"));
+              if (speech) speech.submitAfterDictation((text) => void sendLatest(text, "chat"));
               else void send(undefined, "chat");
             }}
             placeholder={
@@ -328,7 +333,7 @@ export function usePdfReview(
                 <DictationEnter
                   speech={speech}
                   panel={panel}
-                  onSend={(text) => void send(text, "chat")}
+                  onSend={(text) => void sendLatest(text, "chat")}
                 />
                 <TextFieldSpeechControls speech={speech} />
               </>
@@ -366,7 +371,7 @@ export function usePdfReview(
                     }
                     onClick={() =>
                       speech
-                        ? speech.submitAfterDictation((text) => void send(text, "prompt"))
+                        ? speech.submitAfterDictation((text) => void sendLatest(text, "prompt"))
                         : void send(undefined, "prompt")
                     }
                   />
