@@ -97,7 +97,12 @@ import { PreviewImage } from "./PreviewImage";
 import FileBrowserPanel from "./FileBrowserPanel";
 import { FileExplorerPane } from "./FileExplorerPane";
 import { FileBreadcrumbs } from "./FileBreadcrumbs";
-import { breadcrumbPathOf, retainedBreadcrumbTrail, trailChildOf } from "./filePath";
+import {
+  breadcrumbPathOf,
+  hostParentFolder,
+  retainedBreadcrumbTrail,
+  trailChildOf,
+} from "./filePath";
 import { FileMarkdownPreview } from "./FileMarkdownPreview";
 import {
   type FileCommentAnnotationEntry,
@@ -1388,6 +1393,10 @@ export default function FilePreviewPanel({
         : crumbPath;
     onNavigateFolder(path, retainedBreadcrumbTrail(breadcrumbTrail ?? undefined, path), !isFolder);
   };
+  const workspaceParent = hostParentFolder(cwd);
+  // The trail keeps the project folder as a crumb and selects it in the parent's listing.
+  const navigateToWorkspaceParent =
+    workspaceParent === null ? undefined : () => onNavigateFolder(workspaceParent, cwd, !isFolder);
   const absolutePath =
     breadcrumbPath === ""
       ? cwd
@@ -1491,6 +1500,7 @@ export default function FilePreviewPanel({
                 cwd={cwd}
                 environmentId={environmentId}
                 onNavigateFolder={navigateToFolder}
+                onNavigateWorkspaceParent={navigateToWorkspaceParent}
                 onOpenFile={onOpenFile}
                 projectName={projectName}
                 relativePath={breadcrumbPath}

@@ -26,6 +26,7 @@ import {
   fileBreadcrumbChildren,
   fileBreadcrumbParent,
   fileBreadcrumbs,
+  hostParentFolder,
   isListableHostFolder,
 } from "./filePath";
 import { useProjectEntriesQuery } from "./projectFilesQueryState";
@@ -35,6 +36,8 @@ interface FileBreadcrumbsProps {
   readonly environmentId: EnvironmentId;
   /** Navigates to a folder; an empty path is the workspace root. */
   readonly onNavigateFolder: (relativePath: string) => void;
+  /** Opens the workspace root's parent folder; absent when the root has no listable parent. */
+  readonly onNavigateWorkspaceParent?: (() => void) | undefined;
   readonly onOpenFile: (relativePath: string) => void;
   readonly projectName: string;
   /** Current path; an empty path is the workspace root. */
@@ -301,6 +304,20 @@ export function FileBreadcrumbs(props: FileBreadcrumbsProps) {
   return (
     <nav aria-label="File path" className="flex h-full">
       <ol className="flex items-center">
+        {!hostPath && props.onNavigateWorkspaceParent ? (
+          <li className="flex min-w-0 shrink-0 items-center" data-file-crumb>
+            <FolderBreadcrumb
+              crumb={{ label: "..", path: hostParentFolder(props.cwd) ?? "", kind: "directory" }}
+              descendant={false}
+              onNavigate={props.onNavigateWorkspaceParent}
+              projectName={props.projectName}
+            />
+            <ChevronRightIcon
+              aria-hidden
+              className="mx-1 size-3.5 shrink-0 text-muted-foreground/60"
+            />
+          </li>
+        ) : null}
         {breadcrumbs.map((crumb, index) => {
           const current = index === currentIndex;
           return (

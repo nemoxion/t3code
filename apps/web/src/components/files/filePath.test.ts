@@ -4,6 +4,7 @@ import {
   breadcrumbPathOf,
   fileBreadcrumbChildren,
   fileBreadcrumbs,
+  hostParentFolder,
   isListableHostFolder,
   retainedBreadcrumbTrail,
 } from "./filePath";
@@ -53,6 +54,20 @@ describe("fileBreadcrumbs", () => {
 describe("breadcrumbPathOf", () => {
   it("keeps the home root listable", () => {
     expect(breadcrumbPathOf("~/")).toBe("~/");
+  });
+});
+
+describe("hostParentFolder", () => {
+  it("returns the listable folder above a workspace root", () => {
+    expect(hostParentFolder("/home/me/t3code")).toBe("/home/me");
+    expect(hostParentFolder("/home/me/t3code/")).toBe("/home/me");
+    expect(hostParentFolder("C:\\Users\\me")).toBe("C:\\Users");
+    expect(hostParentFolder("C:\\Users")).toBe("C:\\");
+    expect(hostParentFolder("~/t3code")).toBe("~/");
+    // `/` itself has no crumbs to navigate, and a UNC server is not listable.
+    expect(hostParentFolder("/srv")).toBeNull();
+    expect(hostParentFolder("\\\\server\\share")).toBeNull();
+    expect(hostParentFolder("src")).toBeNull();
   });
 });
 

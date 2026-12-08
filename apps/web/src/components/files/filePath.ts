@@ -43,6 +43,13 @@ export function isListableHostFolder(path: string): boolean {
   return isHostPath(path) && !/^\\\\[^\\/]+$/.test(path);
 }
 
+/** The folder above a host folder, or null at a filesystem root or UNC share. */
+export function hostParentFolder(folder: string): string | null {
+  if (!isHostPath(folder)) return null;
+  const parent = fileBreadcrumbs("", folder).at(-2)?.path;
+  return parent !== undefined && isListableHostFolder(parent) ? parent : null;
+}
+
 function trailCrumbIndex(trail: string, path: string): number {
   const crumbPath = breadcrumbPathOf(path);
   return fileBreadcrumbs("", trail).findIndex((crumb) => crumb.path === crumbPath);
