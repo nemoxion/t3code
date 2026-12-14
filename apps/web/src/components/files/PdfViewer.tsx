@@ -9,7 +9,7 @@ import { useLocalStorage } from "~/hooks/useLocalStorage";
 import { useStableCallback } from "~/hooks/useStableCallback";
 import { useRightPanelStore } from "~/rightPanelStore";
 import { usePdfReview } from "./usePdfReview";
-import { mergePdfRects, type PdfComment, type PdfNotesStore } from "./pdfReview";
+import { mergePdfRects, type PdfAnchor, type PdfComment, type PdfNotesStore } from "./pdfReview";
 import { isSamePdfComment, readEmbeddedPdfComments } from "./pdfEmbeddedComments";
 import {
   useEffect,
@@ -72,6 +72,30 @@ export type PdfViewState = {
   zoom: number | null;
   left: number;
 };
+
+/** A selection's text within one page, with its boxes as fractions of the page; empty unless both ends lie on it. */
+function pageSelection(page: Element, selection: Selection | null) {
+  const box = page.getBoundingClientRect();
+  const text =
+    selection?.anchorNode &&
+    selection.focusNode &&
+    page.contains(selection.anchorNode) &&
+    page.contains(selection.focusNode)
+      ? selection.toString().slice(0, 8000)
+      : "";
+  const rects =
+    text && selection?.rangeCount
+      ? Array.from(selection.getRangeAt(0).getClientRects())
+          .filter((rect) => rect.width > 0 && rect.height > 0)
+          .map((rect) => ({
+            x: (rect.left - box.left) / box.width,
+            y: (rect.top - box.top) / box.height,
+            width: rect.width / box.width,
+            height: rect.height / box.height,
+          }))
+      : [];
+  return { text, rects: mergePdfRects(rects) };
+}
 
 function PdfPage(props: {
   document: PDFDocumentProxy;
@@ -314,6 +338,39 @@ export default function PdfViewer(props: {
     props.notesStore,
     embeddedComments,
   );
+  const selectAnchor = useEffectEvent((anchor: PdfAnchor) => review.select(anchor));
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- On touch, the system's selection handles extend a selection without sending the page pointer events, so the note follows the selection itself.
+  useEffect(() => {
+    if (!review.open) return;
+    let touch = false;
+    const press = (event: PointerEvent) => {
+      touch = event.pointerType !== "mouse";
+    };
+    const change = () => {
+      const selection = document.getSelection();
+      const node = selection?.focusNode;
+      const page = (node instanceof Element ? node : node?.parentElement)?.closest<HTMLElement>(
+        "[data-pdf-page]",
+      );
+      if (!touch || !selection || selection.isCollapsed || !page) return;
+      const { text, rects } = pageSelection(page, selection);
+      const end = rects.at(-1);
+      if (!end) return;
+      selectAnchor({
+        page: Number(page.dataset.pdfPage),
+        fx: end.x + end.width,
+        fy: end.y + end.height / 2,
+        text,
+        rects,
+      });
+    };
+    document.addEventListener("pointerdown", press, true);
+    document.addEventListener("selectionchange", change);
+    return () => {
+      document.removeEventListener("pointerdown", press, true);
+      document.removeEventListener("selectionchange", change);
+    };
+  }, [review.open]);
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- reads the comments other readers embedded in the loaded pdf.js document, which lives outside React.
   useEffect(() => {
     if (!pdf) return;
@@ -873,29 +930,9 @@ export default function PdfViewer(props: {
                     return;
                   }
                   if (!review.open) return;
-                  const selection = window.getSelection();
-                  const text =
-                    selection?.anchorNode &&
-                    selection.focusNode &&
-                    event.currentTarget.contains(selection.anchorNode) &&
-                    event.currentTarget.contains(selection.focusNode)
-                      ? selection.toString().slice(0, 8000)
-                      : "";
-                  const rects =
-                    text && selection?.rangeCount
-                      ? Array.from(selection.getRangeAt(0).getClientRects())
-                          .filter((box) => box.width > 0 && box.height > 0)
-                          .map((box) => ({
-                            x: (box.left - rect.left) / rect.width,
-                            y: (box.top - rect.top) / rect.height,
-                            width: box.width / rect.width,
-                            height: box.height / rect.height,
-                          }))
-                      : [];
                   review.select({
                     ...point,
-                    text,
-                    rects: mergePdfRects(rects),
+                    ...pageSelection(event.currentTarget, window.getSelection()),
                   });
                 }}
                 className="absolute bg-white shadow-sm"

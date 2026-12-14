@@ -356,6 +356,77 @@ it("collects PDF messages and hands them to the chat as notes", async () => {
   }
 });
 
+it("quotes a touch selection as far as its handles extended it", async () => {
+  setup(0);
+  const url = URL.createObjectURL(testPdf());
+  const addNotes = vi.fn<(records: ReadonlyArray<PdfNoteContextRecord>) => void>();
+  const threadRef = {
+    environmentId: EnvironmentId.make("review-test"),
+    threadId: ThreadId.make(randomUUID()),
+  };
+  try {
+    await using screen = await render(
+      <PdfCommentChatContext value={{ threadRef, addNotes }}>
+        <div style={{ width: 700, height: 600, display: "flex" }}>
+          <PdfViewer
+            src={url}
+            title="paper.pdf"
+            documentId="/work/paper.pdf"
+            threadRef={threadRef}
+          />
+        </div>
+      </PdfCommentChatContext>,
+    );
+    await vi.waitFor(() => expect(screen.container.querySelector("canvas")).not.toBeNull());
+    if (
+      screen
+        .getByRole("button", { name: "PDF comments", exact: true })
+        .element()
+        .getAttribute("aria-pressed") !== "true"
+    ) {
+      await screen.getByRole("button", { name: "PDF comments", exact: true }).click();
+    }
+    const canvas = screen.container.querySelector("canvas")!;
+    const spans = await vi.waitFor(() => {
+      const found = screen.container.querySelectorAll(
+        '[data-pdf-page="1"] [data-pdf-text-layer] span',
+      );
+      expect(found.length).toBeGreaterThan(1);
+      return found;
+    });
+    // A long press selects one word and ends with a pointerup on the page.
+    await act(async () => {
+      const rect = canvas.getBoundingClientRect();
+      const touch = { bubbles: true, button: 0, pointerType: "touch" };
+      canvas.dispatchEvent(new PointerEvent("pointerdown", touch));
+      const range = document.createRange();
+      range.selectNodeContents(spans[0]!);
+      window.getSelection()!.removeAllRanges();
+      window.getSelection()!.addRange(range);
+      canvas.dispatchEvent(
+        new PointerEvent("pointerup", {
+          ...touch,
+          clientX: rect.left + rect.width / 2,
+          clientY: rect.top + rect.height / 2,
+        }),
+      );
+    });
+    // The selection handles then extend it, which sends the page no pointer events.
+    await act(async () => {
+      window.getSelection()!.extend(spans[1]!.firstChild!, spans[1]!.textContent!.length);
+    });
+    await vi.waitFor(() => expect(window.getSelection()!.toString()).toBe("Quarterly outlook"));
+    await screen.getByRole("textbox", { name: "PDF note", exact: true }).fill("Whole title");
+    await screen.getByRole("button", { name: "Add 1 note(s) to the prompt", exact: true }).click();
+    await vi.waitFor(() => expect(addNotes).toHaveBeenCalledTimes(1));
+    expect(addNotes.mock.calls[0]![0]).toEqual([
+      expect.objectContaining({ quote: "Quarterly outlook", text: "Whole title" }),
+    ]);
+  } finally {
+    URL.revokeObjectURL(url);
+  }
+});
+
 it("saves comments in the notes file, sends the edited one to the agent, and converts kinds", async () => {
   setup(0);
   const url = URL.createObjectURL(testPdf());
